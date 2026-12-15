@@ -18,7 +18,7 @@ npm run dev
 npm run typecheck   # strict TypeScript project check
 npm run build       # production bundle in dist/
 npm run preview     # serve dist/ on 0.0.0.0
-npm run verify      # typecheck + 117 deterministic Chromium/WebGL2 assertions
+npm run verify      # typecheck + 118 deterministic Chromium/WebGL2 assertions
 ```
 
 `npm run verify` starts an isolated Vite server on port 5173 when one is not already running, executes progression, mechanics/UI, combat-expansion, generated-GLB rig, and visual-rig polish suites, then cleans up its processes. It uses `@sparticuz/chromium` by default; set `CHROMIUM_PATH=/path/to/chrome` to use another Chromium, or `HAZBIN_TEST_URL=http://host:port/` to test an existing deployment. Minimal Linux containers without Chromium’s system libraries can decompress the package’s `bin/al2023.tar.br` bundle with Brotli, extract it under `/tmp/al2023`, and prefix the command with `LD_LIBRARY_PATH=/tmp/al2023/lib`. Individual suites are available as `verify:progression`, `verify:mechanics`, `verify:expansion`, `verify:rig`, and `verify:polish` while `npm run dev` is running.
@@ -151,7 +151,7 @@ hazbin-hotel-game/
         │   └── RigAssetAdapter.ts   # Lazy GLB/FBX loader, skinned cel rig, clips, sockets, skins
         ├── core/
         │   ├── InputManager.ts      # Keyboard/mouse/pointer-lock/touch action bridge
-        │   ├── CameraRig.ts         # Title, preview, and collision-aware play cameras
+        │   ├── CameraRig.ts         # Play/preview plus dialogue and ultimate cinematic shots
         │   └── AudioManager.ts      # 124 BPM synthesized cabaret score + procedural SFX buses
         ├── data/
         │   ├── characters.ts        # 13 canon kits + companion specs + 6 custom archetypes
@@ -162,19 +162,23 @@ hazbin-hotel-game/
         │   ├── CharacterFactory.ts  # Rig contract, procedural assembly + external-resolver seam
         │   ├── CharacterGeometry.ts # Sculpted anatomy, faces, hair and costume forms
         │   ├── CharacterDetails.ts  # Canon silhouettes, weapons, wings, hats and accessories
-        │   ├── CharacterFaces.ts    # Cached illustrated normal/demon facial decals
+        │   ├── CharacterFaces.ts    # Sculpted/packed normal + demon faces, Express/Blink morphs
         │   ├── CharacterAnimation.ts# Five-hit, branch, skill and locomotion choreography
         │   ├── CompanionSystem.ts   # Shok.wav, Little Shadows, Frank & Egg Boiz AI and assists
         │   ├── Player.ts            # Five-hit/branch combat, kits, companions, traversal, demon
         │   └── NPC.ts               # Civilians, guards, ambushers, lieutenants, exorcists
         ├── rendering/
-        │   ├── CelMaterial.ts       # 3-band cel/rim/fog + skinned/morphed masked ink hull
-        │   └── PostFX.ts            # Half-float HDR, bloom, grade, output, MSAA/FXAA
+        │   ├── CelMaterial.ts       # Satin/SSS/CRT surface shader + fine skinned/morphed ink
+        │   ├── StageMaterial.ts     # Rough architectural satin PBR wrapper
+        │   ├── StageLighting.ts     # District/character three-point rig + portrait stage
+        │   ├── VolumetricMaterial.ts# Edge-faded additive theatrical/god-ray cones
+        │   └── PostFX.ts            # HDR depth DOF, bloom, grade, output, MSAA/FXAA
         ├── systems/
         │   ├── ProgressionStore.ts  # Versioned save, free unlocks, upgrades, settings
         │   └── VFXSystem.ts         # Pooled particles/trails/rings/beams/decals/projectiles/numbers
         └── world/
             ├── World.ts             # Streamed district chunks, roads, Hotel, sky/moon/ash, collision
+            ├── WorldDressing.ts     # Instanced streets, Hotel dressing, leaded glass, props
             └── SignalTower.ts       # Guard-linked shields, relay destruction, claim beacon
 ```
 
@@ -198,11 +202,11 @@ hazbin-hotel-game/
 - Signal tower visibility: **310 m**.
 - Static collision spatial hash: **36 m cells**; player radius **0.55 m**.
 - NPCs instantiate per district on first activation, update only the active district, use cheap crowd separation and telegraphed attacks, and disappear/reconcile correctly after turf is claimed.
-- Procedural rigs merge same-pivot opaque pieces by material and ink thickness while preserving articulated pivots, sway groups, floating demon props, sockets, and facial decals. Shared material caches avoid duplicate shader instances; measured gameplay views dropped from **520 → 389 calls** at the Hotel and **497 → 382** in Vee Tower after the detail pass.
+- Procedural rigs merge same-pivot opaque pieces by material and ink thickness while preserving articulated pivots, sway groups, floating demon props, sockets, and consolidated morphing faces. Shared material caches avoid duplicate shader instances. Across all 13 canon rigs and 24 creator combinations, the expanded polish audit measured at most **54 visible base meshes** and **34 ink hulls** per rig (budgets: 56 / 36).
 - Impact particles are pooled; transient meshes, trails, and damage labels are capped and cleaned up. Projectiles have a hard **64-instance cap** and dispose unique GPU resources on expiry or clear.
-- **Cinema:** device pixel ratio cap **1.4**, half-float HDR, 4× MSAA render targets, bloom, ACES output; no FXAA.
-- **Performance:** DPR cap **1.0**, 0× MSAA + FXAA when post is enabled. Performance + Bloom Off bypasses `EffectComposer` and renders directly to the canvas.
-- Headless SwiftShader is not representative of hardware frame rate. The polished performance-mode gameplay checks rendered **56.8k triangles / 30 programs** at the Hotel and **47.8k / 35** in Vee Tower with zero browser/shader issues; profile on target GPUs before setting final console/mobile budgets.
+- **Cinema:** device pixel ratio cap **1.4**, half-float HDR with depth textures, 4× MSAA, scene-depth close-up DOF, two tracked gameplay spots (three for shots/preview), restrained bloom, ACES output; no FXAA.
+- **Performance:** DPR cap **1.0**, 0× MSAA + FXAA when post is enabled, no DOF or tracked real-time spots during gameplay, and no theatrical beam cones. Performance + Bloom Off bypasses `EffectComposer` and renders directly to the canvas.
+- Headless SwiftShader is not representative of hardware frame rate. Current 960×600 performance-mode taxi-view captures rendered solo Charlie at **97.3k triangles / 497 scene calls** (Hotel) and **97.7k / 408** (Vee); Alastor with three active Little Shadows measured **108.3k / 555** and **108.7k / 471**. The increase from the pre-cinematic 54.7k archive is primarily dimensional hero faces, beveled tailoring, and smoother hair/horn geometry—not draw-call proliferation (+11–14 calls for solo Charlie). Profile on target GPUs before setting final console/mobile budgets.
 
 ### Save schema
 
@@ -226,11 +230,13 @@ Claimed districts reconcile tower and guard state on startup; claimed districts 
 
 ## Rendering and asset replacement
 
-The hybrid look is deliberate: **crimson, foggy, emissive UE-inspired environments** behind **clean Unity-inspired three-band cel characters** with violet/magenta shadows, warm rim light, and resolution-stable inverted-hull ink.
+The hybrid look is deliberate: **crimson, foggy, emissive theatrical environments** behind **smooth cinematic-toon characters** with satin roughness, warm subsurface skin/hair edges, normalized painted gradients, camera-relative colored rims, and optional fine resolution-stable contour ink. District and character looks drive a shared three-point stage rig; dialogue and ultimate wind-ups use collision-aware front three-quarter cameras and smoothed depth-based focus pulls.
 
-The character/animation expansion adds articulated elbows and knees, character-specific five-hit/branch silhouettes, wrist-stabilized guns and weapon grips, persistent companion formations, and bespoke Carmilla/Zestial anatomy and demon layers. The procedural presentation pass adds curved illustrated face decals with separate Full Demon eyes, woven/pinstripe/scale fabric maps, tapered hair and horns, layered costume construction, distinct accessories, soft altitude-aware contact shadows, subtle coat/cable/wing secondary motion, and same-pivot static mesh batching. Streets add seeded asphalt grain/cracks, wet neon reflections, crosswalks, manholes, posters, festoon cables, steam, and district-specific props; relay shields use an animated Fresnel/grid shader. Cinema bloom is tuned to **0.62 strength / 0.45 radius / 0.92 threshold** so neon retains mullions and facade detail.
+The character/animation expansion retains articulated elbows and knees, character-specific five-hit/branch silhouettes, wrist-stabilized weapons, persistent companion formations, and bespoke Carmilla/Zestial anatomy and demon layers. The cinematic presentation pass replaces alpha facial cards with extruded/spherically warped geometry, packed per-vertex albedo/surface/emission attributes, independent `Express`/`Blink` morphs, and separate Full Demon eye overlays. Beveled costume panels, semantic skin/hair/fabric/metal/eye/teeth/screen response, Vox CRT glass, Alastor’s radio eyes/runes/microphone/rear locks, exorcist masks, halos, and metallic trim preserve each silhouette at close range. Fabric maps, tapered hair/horns, soft contact shadows, secondary motion, and same-pivot static mesh batching remain intact.
 
-- Exact cel, outline, sky, pentagram moon, ash, bloom, grade, and color-space equations: **[docs/RENDERING.md](docs/RENDERING.md)**.
+Architectural `StageMaterial` surfaces, leaded Hotel glass, and zero-edge-alpha volumetric cones add dimensional haze without veiling the cast. Streets retain seeded asphalt, wet neon reflections, crosswalks, posters, steam, and district props; relay shields keep their animated Fresnel/grid shader. Cinema bloom is **0.44 strength / 0.38 radius / 1.12 threshold** (Performance **0.28 / 0.30 / 1.20**), so neon and eye/LED emission glow without erasing facial or facade detail.
+
+- Exact satin/SSS/CRT, outline, stage-light, volumetric, sky, moon, DOF, bloom, grade, and color-space equations: **[docs/RENDERING.md](docs/RENDERING.md)**.
 - Step-by-step Blender/DCC export, socket naming, clip contract, GLB/FBX registration, eyes/teeth masking, modular skins, validation, and troubleshooting: **[docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md)**.
 - Exact Unity URP and Unreal Engine 5 component hierarchies, input/state/Blueprint graphs, movement values, material/post nodes, World Partition/WP equivalents: **[docs/UNITY_UE5_PORTING.md](docs/UNITY_UE5_PORTING.md)**.
 - Blockout dimensions, roads, encounter placement, combat timings, AI state machines, and acceptance checklist: **[docs/LEVELS_AND_COMBAT.md](docs/LEVELS_AND_COMBAT.md)**.
@@ -261,9 +267,10 @@ Validated in this workspace:
 - `npm run typecheck` — passes with strict unused/type checks.
 - `npm run build` — production Vite bundle succeeds.
 - Headless Chromium/WebGL2 — title, roster, creator, Hotel HUD, combat, map, and shader compilation checked without page/shader errors.
-- `npm run verify` — **117 checks total**, with zero page/console/shader errors:
+- `npm run verify` — **118 checks total**, with zero page/console/shader errors:
   - **45 progression assertions:** briefing, all four relay chains, six-wave Border survival, all thirteen free canon unlocks (including Carmilla and Zestial), legacy-save milestone reconciliation, all 13 Full Demon forms, upgrades, persistence, pause-roster restoration, death, and Hotel respawn.
-  - **14 mechanics/UI checks:** custom-contract Power, projectile cap/cleanup, Rosie’s early perfect counter, Velvette hit-stop, Angel’s once-per-string follow-up, NPC outlines, creator CTA/deployment, keyboard mute, and companion HUD state.
+  - **15 mechanics/UI checks:** custom-contract Power, projectile cap/cleanup, Rosie’s early perfect counter, Velvette hit-stop, Angel’s once-per-string follow-up, NPC outlines, creator CTA/deployment, keyboard mute, active-speaker cinematic focus, queued-dialogue line reset, and companion HUD state.
   - **31 combat-expansion assertions:** named five-beat data, real buffered input/contact frames and exact damage, all three active/recovery heavy branches and J-resume points, Carmilla/Zestial kits and passives, autonomous companion damage/AI states, synchronized fifth-hit recalls, outline propagation/disposal, companion HUD, and all 14 roster cards.
-  - **14 generated-rig checks:** skinned/morphed GLB + rigid socket prop, all 16 required semantic clips, cel/ink conversion, Full Demon morph, zero-based runtime to one-based DCC clip mapping, `Light5`/`Branch1–3` scrubbing, genuine legacy-GLB fallbacks, replay reset, and exact trail sockets in idle and combat poses.
-  - **13 visual-rig/polish checks:** all 13 canon rigs in normal/Full Demon poses, eight distinct route/branch signatures per playable rig, articulated elbow/knee chains, 24 creator combinations, six NPC archetypes, mesh/ink budgets, exact standalone and live GPU memory stability across 42 swaps (nine with companions), streamed districts, and four relay shield shaders.
+  - **14 generated-rig checks:** skinned/morphed GLB + rigid socket prop, all 16 required semantic clips, satin/ink conversion, Full Demon morph, zero-based runtime to one-based DCC clip mapping, `Light5`/`Branch1–3` scrubbing, genuine legacy-GLB fallbacks, replay reset, and exact trail sockets in idle and combat poses.
+  - **13 visual-rig/polish checks:** all 13 canon rigs in normal/Full Demon poses, eight distinct route/branch signatures per playable rig, articulated elbow/knee chains, 24 creator combinations, six NPC archetypes, named independent `Express`/`Blink` morphs, mesh/ink budgets, exact standalone and live GPU memory stability across 42 swaps (nine with companions), streamed districts, and four relay shield shaders.
+- Additional cinematic browser audits: eight staged facial close-ups, all 14 normal/Full Demon roster sheets, actual React roster-card + companion synchronization, independent finite `Express`/`Blink` morphs on every normal/demon face, active depth-texture DOF in dialogue and ultimate shots, 0/2 performance/cinema gameplay spot budgets, and clean world/post teardown.

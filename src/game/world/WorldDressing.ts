@@ -18,7 +18,6 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  MeshToonMaterial,
   PlaneGeometry,
   Quaternion,
   RepeatWrapping,
@@ -33,6 +32,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { DistrictDefinition, DistrictId } from '../types';
+import { StageMaterial } from '../rendering/StageMaterial';
 
 export interface DressingHandle {
   update(time: number): void;
@@ -133,7 +133,7 @@ function posterTexture(title: string, subtitle: string, color: string): CanvasTe
   });
 }
 
-function addInstances(parent: Group, geometry: BufferGeometry, material: MeshToonMaterial | MeshStandardMaterial | MeshBasicMaterial, matrices: Matrix4[]): void {
+function addInstances(parent: Group, geometry: BufferGeometry, material: StageMaterial | MeshStandardMaterial | MeshBasicMaterial, matrices: Matrix4[]): void {
   if (!matrices.length) return;
   const mesh = new InstancedMesh(geometry, material, matrices.length);
   matrices.forEach((matrix, index) => mesh.setMatrixAt(index, matrix));
@@ -182,7 +182,7 @@ function smokeTexture(): CanvasTexture {
 
 export function dressDistrict(group: Group, details: Group, district: DistrictDefinition, gradientMap: DataTexture, random: () => number): DressingHandle {
   const metal = new MeshStandardMaterial({ color: '#29212b', metalness: 0.62, roughness: 0.38 });
-  const paint = new MeshToonMaterial({ color: district.id === 'cannibal' ? '#d8bd9f' : '#b8969c', gradientMap: gradientMap });
+  const paint = new StageMaterial({ color: district.id === 'cannibal' ? '#d8bd9f' : '#b8969c', gradientMap: gradientMap });
   const accent = new MeshBasicMaterial({ color: new Color(district.color).multiplyScalar(1.3) });
   accent.toneMapped = false;
 
@@ -249,10 +249,10 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
     }
   }
   if (district.id === 'carmine' || district.id === 'border') {
-    addInstances(details, new CylinderGeometry(0.36, 0.36, 0.95, 12), new MeshToonMaterial({ color: district.id === 'carmine' ? '#6e3431' : '#4b414b', gradientMap: gradientMap }), clutter);
+    addInstances(details, new CylinderGeometry(0.36, 0.36, 0.95, 12), new StageMaterial({ color: district.id === 'carmine' ? '#6e3431' : '#4b414b', gradientMap: gradientMap }), clutter);
     addInstances(details, new TorusGeometry(0.36, 0.035, 5, 12), metal, clutterCaps);
   } else {
-    addInstances(details, new IcosahedronGeometry(0.42, 1), new MeshToonMaterial({ color: district.id === 'cannibal' ? '#6e4a4d' : '#211923', gradientMap: gradientMap }), clutter);
+    addInstances(details, new IcosahedronGeometry(0.42, 1), new StageMaterial({ color: district.id === 'cannibal' ? '#6e4a4d' : '#211923', gradientMap: gradientMap }), clutter);
   }
 
   const hydrants: Matrix4[] = []; const hydrantCaps: Matrix4[] = [];
@@ -260,7 +260,7 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
     hydrants.push(matrixAt(new Vector3(x, 0.42, z), new Vector3(1, 1, 1)));
     hydrantCaps.push(matrixAt(new Vector3(x, 0.86, z), new Vector3(1, 1, 1)));
   }
-  addInstances(details, new CylinderGeometry(0.15, 0.2, 0.75, 10), new MeshToonMaterial({ color: '#a83246', gradientMap: gradientMap }), hydrants);
+  addInstances(details, new CylinderGeometry(0.15, 0.2, 0.75, 10), new StageMaterial({ color: '#a83246', gradientMap: gradientMap }), hydrants);
   addInstances(details, new SphereGeometry(0.2, 10, 7), accent, hydrantCaps);
   addCables(details, district.id);
 
@@ -289,8 +289,8 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
       tables.push(matrixAt(new Vector3(x, 0.65, z), new Vector3(1, 1, 1)));
       umbrellas.push(matrixAt(new Vector3(x, 2.35, z), new Vector3(1, 1, 1), new Euler(0, random() * Math.PI, 0)));
     }
-    addInstances(details, new CylinderGeometry(0.8, 0.14, 1.15, 12), new MeshToonMaterial({ color: '#6c3542', gradientMap: gradientMap }), tables);
-    addInstances(details, new ConeGeometry(1.55, 0.6, 12), new MeshToonMaterial({ color: '#d8b999', gradientMap: gradientMap }), umbrellas);
+    addInstances(details, new CylinderGeometry(0.8, 0.14, 1.15, 12), new StageMaterial({ color: '#6c3542', gradientMap: gradientMap }), tables);
+    addInstances(details, new ConeGeometry(1.55, 0.6, 12), new StageMaterial({ color: '#d8b999', gradientMap: gradientMap }), umbrellas);
   }
   if (district.id === 'carmine') {
     const steam: Sprite[] = [];
@@ -315,7 +315,7 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
       const angle = random() * Math.PI * 2; const radius = 25 + random() * 55;
       rubble.push(matrixAt(new Vector3(Math.cos(angle) * radius, 0.25, Math.sin(angle) * radius), new Vector3(0.5 + random() * 1.5, 0.4 + random(), 0.6 + random()), new Euler(random(), random() * 4, random())));
     }
-    addInstances(details, new IcosahedronGeometry(0.55, 0), new MeshToonMaterial({ color: '#514451', gradientMap: gradientMap }), rubble);
+    addInstances(details, new IcosahedronGeometry(0.55, 0), new StageMaterial({ color: '#514451', gradientMap: gradientMap }), rubble);
   }
 
   return { update(time: number) { if (group.visible && details.visible) updaters.forEach((update) => update(time)); } };
@@ -347,14 +347,37 @@ export function hotelWindowMaterial(): MeshBasicMaterial {
     context.strokeStyle = '#6e3b35'; context.lineWidth = 5;
     context.beginPath(); context.moveTo(64, 18); context.lineTo(64, 175); context.moveTo(17, 98); context.lineTo(111, 98); context.stroke();
   });
-  const material = new MeshBasicMaterial({ map, transparent: true, alphaTest: 0.05, color: new Color('#ffffff').multiplyScalar(1.25) });
-  material.toneMapped = false;
-  return material;
+  return new MeshBasicMaterial({ map, transparent: true, alphaTest: 0.05, color: '#f6ddba' });
+}
+
+/** Tall Art-Deco entrance glass: warm interior light with visible leading, not a clipped emissive card. */
+export function hotelDoorMaterial(): MeshBasicMaterial {
+  const map = cachedTexture('hotel-door-glass', 96, 256, (context) => {
+    context.clearRect(0, 0, 96, 256);
+    context.fillStyle = '#24131e';
+    context.beginPath(); context.moveTo(3, 254); context.lineTo(3, 48); context.arc(48, 48, 45, Math.PI, 0); context.lineTo(93, 254); context.closePath(); context.fill();
+    const glow = context.createLinearGradient(0, 10, 0, 248);
+    glow.addColorStop(0, '#f6d79a'); glow.addColorStop(0.48, '#d9945d'); glow.addColorStop(1, '#743142');
+    context.fillStyle = glow;
+    context.beginPath(); context.moveTo(11, 246); context.lineTo(11, 49); context.arc(48, 49, 37, Math.PI, 0); context.lineTo(85, 246); context.closePath(); context.fill();
+    context.fillStyle = 'rgba(64, 20, 38, .34)';
+    context.beginPath(); context.moveTo(12, 50); context.quadraticCurveTo(31, 106, 25, 245); context.lineTo(12, 245); context.fill();
+    context.beginPath(); context.moveTo(84, 50); context.quadraticCurveTo(65, 106, 71, 245); context.lineTo(84, 245); context.fill();
+    context.fillStyle = 'rgba(255, 244, 205, .13)';
+    context.beginPath(); context.moveTo(24, 45); context.lineTo(42, 20); context.lineTo(70, 225); context.lineTo(54, 238); context.closePath(); context.fill();
+    context.strokeStyle = '#4d2b2d'; context.lineWidth = 4;
+    context.beginPath(); context.moveTo(48, 12); context.lineTo(48, 246); context.moveTo(11, 98); context.lineTo(85, 98); context.moveTo(11, 169); context.lineTo(85, 169); context.stroke();
+    context.lineWidth = 3;
+    context.beginPath(); context.moveTo(48, 50); context.lineTo(20, 29); context.moveTo(48, 50); context.lineTo(48, 13); context.moveTo(48, 50); context.lineTo(76, 29); context.stroke();
+    context.strokeStyle = 'rgba(255, 222, 157, .72)'; context.lineWidth = 2;
+    context.beginPath(); context.moveTo(48, 113); context.lineTo(62, 134); context.lineTo(48, 155); context.lineTo(34, 134); context.closePath(); context.stroke();
+  });
+  return new MeshBasicMaterial({ map, transparent: true, alphaTest: 0.05, color: '#e8c69a' });
 }
 
 export function dressHotel(group: Group, details: Group, gradientMap: DataTexture): void {
   const gold = new MeshStandardMaterial({ color: '#c99552', metalness: 0.65, roughness: 0.3 });
-  const dark = new MeshToonMaterial({ color: '#2c1625', gradientMap });
+  const dark = new StageMaterial({ color: '#2c1625', gradientMap });
   const plazaInlay = new Mesh(new RingGeometry(29.4, 29.58, 72), gold);
   plazaInlay.rotation.x = -Math.PI / 2;
   plazaInlay.position.y = 0.095;
@@ -383,7 +406,7 @@ export function dressHotel(group: Group, details: Group, gradientMap: DataTextur
     context.strokeStyle = '#ffe0a0'; context.lineWidth = 6; context.beginPath();
     for (let i = 0; i <= 5; i += 1) { const a = -Math.PI / 2 + i * Math.PI * 0.8; const x = Math.cos(a) * 88; const y = Math.sin(a) * 88; if (!i) context.moveTo(x, y); else context.lineTo(x, y); } context.stroke();
   });
-  const roseMaterial = new MeshBasicMaterial({ map: roseMap, color: new Color('#ffffff').multiplyScalar(1.35) }); roseMaterial.toneMapped = false;
+  const roseMaterial = new MeshBasicMaterial({ map: roseMap, color: '#f2d5b0' });
   const rose = new Mesh(new CircleGeometry(1.55, 48), roseMaterial); rose.position.set(0, 8.1, -11.39); details.add(rose);
   const roseFrame = new Mesh(new TorusGeometry(1.58, 0.13, 8, 48), gold); roseFrame.position.copy(rose.position).setZ(-11.33); details.add(roseFrame);
 
@@ -394,7 +417,7 @@ export function dressHotel(group: Group, details: Group, gradientMap: DataTextur
     context.fillStyle = '#f3d89b'; context.textAlign = 'center'; context.font = '900 62px Georgia'; context.fillText('H', 64, 120);
     context.font = '700 16px Arial'; context.fillText('HAPPY HOTEL', 64, 190);
   });
-  const bannerMat = new MeshToonMaterial({ map: bannerMap, gradientMap: gradientMap, side: DoubleSide });
+  const bannerMat = new StageMaterial({ map: bannerMap, gradientMap: gradientMap, side: DoubleSide });
   for (const side of [-1, 1]) {
     const banner = new Mesh(new PlaneGeometry(2.2, 4.4), bannerMat); banner.position.set(side * 10.7, 8, -11.35); details.add(banner);
     addWetReflection(details, new Vector3(side * 7.5, 0, -7), '#ff9b62', 3.2, 8, 0.18);

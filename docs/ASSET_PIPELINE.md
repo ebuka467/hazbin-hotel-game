@@ -236,13 +236,15 @@ export async function installAuthoredRigs(): Promise<RigAssetLibrary> {
       head: 'SOCKET_Head', weapon: 'SOCKET_Weapon', trail: 'SOCKET_Trail', back: 'SOCKET_Back',
     },
     materials: {
-      Alastor_Suit: { color: '#8f2038', shadow: '#30132f', rim: '#8dffab', thickness: 2.1 },
-      Alastor_Face: { color: '#d9d1c5', rim: '#ff9baf', thickness: 1.8, inkMask: faceInkMask },
-      Alastor_Eyes: { outline: false },
-      Alastor_Teeth: { outline: false },
+      Alastor_Suit: { color: '#8f2038', shadow: '#30132f', rim: '#8dffab', surface: 'fabric', thickness: 2.1 },
+      Alastor_Face: { color: '#d9d1c5', rim: '#ff9baf', surface: 'skin', thickness: 1.8, inkMask: faceInkMask },
+      Alastor_Eyes: { surface: 'eye', emissive: '#ff3b24', emissiveStrength: 2.5, outline: false },
+      Alastor_Teeth: { surface: 'teeth', outline: false },
     },
     demonNode: 'FX_FullDemon',
     demonMorph: 'DemonGrin', // Optional; omit if the asset has no such morph.
+    expressionMorphs: { express: 'Express', blink: 'Blink' },
+    hideFacialCards: ['FaceCard_Normal', 'FaceCard_Demon'], // Only when sculpted facial geometry replaces them.
   };
 
   const manifests = { alastor };
@@ -261,6 +263,8 @@ export async function installAuthoredRigs(): Promise<RigAssetLibrary> {
   return library;
 }
 ```
+
+`surface` selects the satin/SSS/CRT response preset (`skin`, `hair`, `fabric`, `metal`, `eye`, `teeth`, or `screen`). If omitted, the adapter infers it from semantic material names and metalness; explicit manifest values are recommended for hero assets. Glossy eye/teeth/screen materials default to no ink hull. Each converted geometry supplies local Y bounds for normalized painted gradients. `expressionMorphs` defaults to `Express` / `Blink`; absent channels are stored as `-1` and skipped safely. Legacy nodes named in `hideFacialCards` (or marked `hazbinFacialCard: true` in glTF extras) are hidden when replaced by dimensional facial geometry.
 
 Install **before `new Game(...)`**, because the Hotel constructs Vaggie and Husk actors in its constructor. One simple `src/main.tsx` pattern is:
 

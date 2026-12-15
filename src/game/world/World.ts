@@ -22,7 +22,6 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  MeshToonMaterial,
   NearestFilter,
   Object3D,
   OctahedronGeometry,
@@ -49,9 +48,12 @@ import {
   createMenuSkyline,
   dressDistrict,
   dressHotel,
+  hotelDoorMaterial,
   hotelWindowMaterial,
   type DressingHandle,
 } from './WorldDressing';
+import { StageMaterial } from '../rendering/StageMaterial';
+import { createVolumetricMaterial, disposeVolumetricMaterial } from '../rendering/VolumetricMaterial';
 
 interface Collider {
   minX: number;
@@ -133,20 +135,22 @@ export class World {
   private readonly roadGroup = new Group();
   private readonly menuSkyline: Group;
   private readonly dressing: DressingHandle[] = [];
+  private readonly volumetricMaterials = new Set<ShaderMaterial>();
   private activeDistrict: DistrictId = 'hotel';
   private menuMode = true;
   private objectiveBaseY = 0;
+  private fogDensityTarget = 0.0048;
 
   constructor(readonly scene: Scene) {
     scene.background = new Color('#16050f');
     scene.fog = new FogExp2('#270916', 0.0048);
-    scene.add(new AmbientLight('#8c4161', 0.65));
-    const hemisphere = new HemisphereLight('#ef7a83', '#241027', 1.3);
+    scene.add(new AmbientLight('#8c4161', 0.22));
+    const hemisphere = new HemisphereLight('#ef9a9f', '#1b1024', 0.58);
     scene.add(hemisphere);
-    const key = new DirectionalLight('#ffd1b1', 2.2);
+    const key = new DirectionalLight('#ffd1b1', 1.15);
     key.position.set(-80, 140, 60);
     scene.add(key);
-    const rim = new DirectionalLight('#ee335d', 1.1);
+    const rim = new DirectionalLight('#ee335d', 1.45);
     rim.position.set(100, 60, -100);
     scene.add(rim);
 
@@ -173,6 +177,13 @@ export class World {
     this.createObjectiveMarker();
     this.createHotelActors();
     this.updateStreaming(new Vector3(0, 0, 0), true);
+  }
+
+  dispose(): void {
+    this.volumetricMaterials.forEach((material) => disposeVolumetricMaterial(material));
+    this.volumetricMaterials.clear();
+    this.hotelActors.forEach((actor) => actor.rig?.dispose());
+    this.gradientMap.dispose();
   }
 
   private createSky(): Mesh {
@@ -331,7 +342,7 @@ export class World {
     this.scene.add(this.roadGroup);
 
     const roadMaterial = new MeshStandardMaterial({ color: '#604254', map: asphalt, roughness: 0.53, metalness: 0.09 });
-    const curbMaterial = new MeshToonMaterial({ color: '#4a2939', gradientMap: this.gradientMap });
+    const curbMaterial = new StageMaterial({ color: '#4a2939', gradientMap: this.gradientMap });
     const stripeMaterial = new MeshBasicMaterial({ color: '#a96568' });
     const edgeLineMaterial = new MeshBasicMaterial({ color: '#613444', transparent: true, opacity: 0.72 });
     const connections: [DistrictId, DistrictId][] = [
@@ -533,13 +544,12 @@ export class World {
       group.add(trim);
     }
 
-    const red = new MeshToonMaterial({ color: '#73243a', gradientMap: this.gradientMap });
-    const darkRed = new MeshToonMaterial({ color: '#3b1829', gradientMap: this.gradientMap });
+    const red = new StageMaterial({ color: '#73243a', gradientMap: this.gradientMap });
+    const darkRed = new StageMaterial({ color: '#3b1829', gradientMap: this.gradientMap });
     const gold = new MeshStandardMaterial({ color: '#c79552', metalness: 0.6, roughness: 0.32 });
-    const windowGlow = new MeshBasicMaterial({ color: new Color('#ffc779').multiplyScalar(1.45) });
-    windowGlow.toneMapped = false;
+    const doorGlass = hotelDoorMaterial();
     const archedWindow = hotelWindowMaterial();
-    const addBlock = (w: number, h: number, d: number, x: number, y: number, z: number, material: MeshToonMaterial | MeshStandardMaterial = red) => {
+    const addBlock = (w: number, h: number, d: number, x: number, y: number, z: number, material: StageMaterial | MeshStandardMaterial = red) => {
       const block = new Mesh(new BoxGeometry(w, h, d), material);
       block.position.set(x, y, z);
       group.add(block);
@@ -573,16 +583,20 @@ export class World {
       column.position.set(x, 4, -10.8);
       group.add(column);
     }
-    const doorway = new Mesh(new PlaneGeometry(4.1, 5.2), windowGlow);
-    doorway.position.set(0, 2.65, -11.46);
-    group.add(doorway);
+    addBlock(4.2, 5.3, 0.2, 0, 2.65, -11.48, darkRed);
     for (const side of [-1, 1]) {
       const door = new Mesh(new BoxGeometry(1.85, 4.8, 0.18), darkRed);
       door.position.set(side * 0.98, 2.45, -11.25);
       group.add(door);
-      const pane = new Mesh(new PlaneGeometry(1.25, 3.5), windowGlow);
-      pane.position.set(side * 0.98, 2.65, -11.15);
+      const paneFrame = new Mesh(new BoxGeometry(1.37, 3.62, 0.05), gold);
+      paneFrame.position.set(side * 0.98, 2.65, -11.18);
+      group.add(paneFrame);
+      const pane = new Mesh(new PlaneGeometry(1.25, 3.5), doorGlass);
+      pane.position.set(side * 0.98, 2.65, -11.14);
       group.add(pane);
+      const handle = new Mesh(new CylinderGeometry(0.035, 0.035, 0.42, 8), gold);
+      handle.position.set(side * 0.22, 2.05, -11.06);
+      group.add(handle);
     }
     this.addNeon(details, 'HAZBIN HOTEL', '#ffb95f', new Vector3(0, 15.2, -15.85), 0, 11, 'REDEMPTION IS A WORK IN PROGRESS');
 
@@ -617,7 +631,7 @@ export class World {
         const x = side * (31 + i * 17);
         const z = -22 - (i % 2) * 15;
         const textures = this.facadeTextures('#35202e', '#ef9a61', i + (side > 0 ? 40 : 10));
-        const material = new MeshToonMaterial({ map: textures.map, emissiveMap: textures.emissive, emissive: '#ffffff', emissiveIntensity: 1.1, gradientMap: this.gradientMap });
+        const material = new StageMaterial({ map: textures.map, emissiveMap: textures.emissive, emissive: '#ffffff', emissiveIntensity: 1.1, gradientMap: this.gradientMap });
         const building = new Mesh(new BoxGeometry(w, h, 13), material);
         building.position.set(x, h / 2, z);
         group.add(building);
@@ -645,15 +659,15 @@ export class World {
       hotel: '#472033', downtown: '#3d2333', cannibal: '#8d6a69', vee: '#173342', carmine: '#3e363c', border: '#35303d',
     };
     const facade = this.facadeTextures(basePalette[district.id], district.color, district.level * 43);
-    const buildingMaterial = new MeshToonMaterial({
+    const buildingMaterial = new StageMaterial({
       map: facade.map,
       emissiveMap: facade.emissive,
       emissive: '#ffffff',
       emissiveIntensity: district.id === 'cannibal' ? 0.8 : district.id === 'vee' ? 1.12 : 1.22,
       gradientMap: this.gradientMap,
     });
-    const roofMaterial = new MeshToonMaterial({ color: district.id === 'cannibal' ? '#4a2934' : '#241925', gradientMap: this.gradientMap });
-    const sidewalkMaterial = new MeshToonMaterial({ color: district.id === 'cannibal' ? '#9a7f76' : '#49313e', gradientMap: this.gradientMap });
+    const roofMaterial = new StageMaterial({ color: district.id === 'cannibal' ? '#4a2934' : '#241925', gradientMap: this.gradientMap });
+    const sidewalkMaterial = new StageMaterial({ color: district.id === 'cannibal' ? '#9a7f76' : '#49313e', gradientMap: this.gradientMap });
     const sidewalkMatrices: Matrix4[] = [];
     const corniceMatrices: Matrix4[] = [];
     const pilasterMatrices: Matrix4[] = [];
@@ -754,8 +768,8 @@ export class World {
     const sidewalks = new InstancedMesh(new BoxGeometry(1, 1, 1), sidewalkMaterial, sidewalkMatrices.length);
     sidewalkMatrices.forEach((matrix, index) => sidewalks.setMatrixAt(index, matrix));
     group.add(sidewalks);
-    const trimMaterial = new MeshToonMaterial({ color: district.id === 'cannibal' ? '#b39787' : new Color(basePalette[district.id]).lerp(new Color('#a76d7e'), 0.22), gradientMap: this.gradientMap });
-    const addBatch = (geometry: BoxGeometry | CylinderGeometry, material: MeshToonMaterial | MeshStandardMaterial | MeshBasicMaterial, matrices: Matrix4[]) => {
+    const trimMaterial = new StageMaterial({ color: district.id === 'cannibal' ? '#b39787' : new Color(basePalette[district.id]).lerp(new Color('#a76d7e'), 0.22), gradientMap: this.gradientMap });
+    const addBatch = (geometry: BoxGeometry | CylinderGeometry, material: StageMaterial | MeshStandardMaterial | MeshBasicMaterial, matrices: Matrix4[]) => {
       if (!matrices.length) return;
       const batch = new InstancedMesh(geometry, material, matrices.length);
       matrices.forEach((matrix, index) => batch.setMatrixAt(index, matrix));
@@ -778,7 +792,7 @@ export class World {
     this.dressing.push(dressDistrict(group, details, district, this.gradientMap, random));
   }
 
-  private createVeeLandmark(parent: Group, material: MeshToonMaterial): void {
+  private createVeeLandmark(parent: Group, material: StageMaterial): void {
     const tower = new Group();
     tower.position.set(-40, 0, -40);
     parent.add(tower);
@@ -798,11 +812,8 @@ export class World {
   }
 
   private createHeavenRift(parent: Group): void {
-    const material = new MeshBasicMaterial({
-      color: new Color('#fff1c9').multiplyScalar(1.8), transparent: true, opacity: 0.14,
-      blending: AdditiveBlending, depthWrite: false, side: DoubleSide,
-    });
-    material.toneMapped = false;
+    const material = createVolumetricMaterial('#fff1c9', 0.09);
+    this.volumetricMaterials.add(material);
     for (let i = 0; i < 5; i += 1) {
       const beam = new Mesh(new ConeGeometry(8 + i * 2, 110, 20, 1, true), material);
       beam.position.set(-35 + i * 20, 55, -40 - i * 8);
@@ -817,12 +828,9 @@ export class World {
   }
 
   private addGodRay(parent: Group, position: Vector3, color: string, yaw: number): void {
-    const material = new MeshBasicMaterial({
-      color: new Color(color).multiplyScalar(1.2), transparent: true, opacity: 0.045,
-      blending: AdditiveBlending, depthWrite: false, side: DoubleSide,
-    });
-    material.toneMapped = false;
-    const cone = new Mesh(new ConeGeometry(3.5, 18, 16, 1, true), material);
+    const material = createVolumetricMaterial(color, 0.052);
+    this.volumetricMaterials.add(material);
+    const cone = new Mesh(new ConeGeometry(3.5, 18, 20, 1, true), material);
     cone.position.copy(position).add(new Vector3(Math.sin(yaw) * 4, -5, Math.cos(yaw) * 4));
     cone.rotation.z = Math.sin(yaw) * 0.3;
     cone.rotation.x = Math.cos(yaw) * 0.3;
@@ -830,7 +838,7 @@ export class World {
   }
 
   private addStreetLamps(parent: Group, center: Vector3, color: string, spacing: number): void {
-    const poleMaterial = new MeshToonMaterial({ color: '#241923', gradientMap: this.gradientMap });
+    const poleMaterial = new StageMaterial({ color: '#241923', gradientMap: this.gradientMap });
     const bulbMaterial = new MeshBasicMaterial({ color: new Color(color).multiplyScalar(1.8) });
     bulbMaterial.toneMapped = false;
     const positions: Vector3[] = [];
@@ -892,7 +900,7 @@ export class World {
 
     const board = new Group();
     board.position.set(-4.2, 0, 7.4);
-    const wood = new MeshToonMaterial({ color: '#3b1f2d', gradientMap: this.gradientMap });
+    const wood = new StageMaterial({ color: '#3b1f2d', gradientMap: this.gradientMap });
     const post = new Mesh(new BoxGeometry(0.18, 2.2, 0.18), wood);
     post.position.y = 1.1;
     board.add(post);
@@ -903,6 +911,7 @@ export class World {
 
   setMenuMode(menu: boolean): void {
     this.menuMode = menu;
+    this.fogDensityTarget = menu ? 0.0058 : this.districtFogDensity(this.activeDistrict);
     this.menuSkyline.visible = menu;
     this.moon.position.set(80, menu ? 140 : 88, -350);
     this.moon.lookAt(0, 30, 0);
@@ -958,6 +967,7 @@ export class World {
     }
     this.activeDistrict = closest.id;
     this.fogTarget.set(closest.id === 'border' ? '#302b3c' : closest.id === 'vee' ? '#131d2d' : closest.id === 'cannibal' ? '#351923' : '#270916');
+    if (!this.menuMode) this.fogDensityTarget = this.districtFogDensity(closest.id);
     for (const chunk of this.chunks) {
       const distance = chunk.center.distanceTo(playerPosition);
       const visible = distance < 285 || chunk.district.id === closest.id;
@@ -975,6 +985,10 @@ export class World {
     return closest;
   }
 
+  private districtFogDensity(id: DistrictId): number {
+    return id === 'vee' ? 0.0058 : id === 'cannibal' ? 0.0053 : id === 'border' ? 0.0042 : 0.0048;
+  }
+
   update(time: number, dt: number, cameraPosition: Vector3): void {
     this.sky.position.copy(cameraPosition);
     (this.sky.material as ShaderMaterial).uniforms.uTime.value = time;
@@ -990,6 +1004,7 @@ export class World {
     }
     if (sceneFog(this.scene)) {
       this.scene.fog.color.lerp(this.fogTarget, 1 - Math.exp(-dt * 1.2));
+      this.scene.fog.density += (this.fogDensityTarget - this.scene.fog.density) * (1 - Math.exp(-dt * 1.5));
       if (this.scene.background instanceof Color) this.scene.background.lerp(this.fogTarget, 1 - Math.exp(-dt * 0.25));
     }
   }

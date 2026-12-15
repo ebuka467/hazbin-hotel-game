@@ -30,11 +30,50 @@ try {
     const routeDiversity = [];
 
     const exercise = (rig, label) => {
+      const hero = !label.startsWith('npc') && !label.startsWith('warmup-');
+      const visibleExpressionCount = () => rig.expressionMeshes.filter((mesh) => {
+        let visible = true;
+        for (let node = mesh; node && node !== rig.root; node = node.parent) visible &&= node.visible;
+        return visible;
+      }).length;
       scene.add(rig.root);
       let baseMeshes = 0;
       rig.root.traverse((node) => { if (node.isMesh && node.userData.ownedByRig) baseMeshes += 1; });
       maxBaseMeshes.push(baseMeshes);
       rig.setDemon(false);
+      const normalExpressionMeshes = visibleExpressionCount();
+      if (hero) {
+        if (!rig.expressionMeshes.length || normalExpressionMeshes < 1) failures.push({ label, expressions: 'no visible procedural face morph' });
+        for (const mesh of rig.expressionMeshes) {
+          const dictionary = mesh.morphTargetDictionary ?? {};
+          const morphs = mesh.geometry.morphAttributes.position ?? [];
+          const base = mesh.geometry.getAttribute('position');
+          if (dictionary.Express !== 0 || dictionary.Blink !== 1 || morphs.length !== 2 || morphs[0]?.name !== 'Express' || morphs[1]?.name !== 'Blink') {
+            failures.push({ label, expressions: 'semantic morph contract', dictionary, morphs: morphs.length });
+            continue;
+          }
+          for (const morph of morphs) {
+            let changed = 0;
+            if (morph.count !== base.count) failures.push({ label, expressions: 'morph vertex count' });
+            for (let i = 0; i < base.array.length; i++) {
+              if (!Number.isFinite(morph.array[i])) { failures.push({ label, expressions: 'non-finite morph' }); break; }
+              if (Math.abs(morph.array[i] - base.array[i]) > 1e-5) changed++;
+            }
+            if (!changed) failures.push({ label, expressions: `${morph.name} has no deformation` });
+          }
+          const influences = mesh.morphTargetInfluences;
+          const state = { move: 0, grounded: true, progress: 0.44, comboStep: 0, traversal: false, squash: 0 };
+          influences.fill(0);
+          rig.updateExpressions(0.2, 1, { ...state, action: 'ultimate', demon: true });
+          if (!(influences[0] > 0.99) || Math.abs(influences[1]) > 1e-6) failures.push({ label, expressions: 'Express is not independent', influences: [...influences] });
+          influences.fill(0);
+          const offset = (rig.height * 0.137) % 1;
+          const phase = ((0.9825 - offset) % 1 + 1) % 1;
+          rig.updateExpressions(phase / 0.41, 1, { ...state, action: 'idle', progress: 0, demon: false });
+          if (Math.abs(influences[0]) > 1e-6 || !(influences[1] > 0.99)) failures.push({ label, expressions: 'Blink is not independent', influences: [...influences] });
+          influences.fill(0);
+        }
+      }
       const countVisible = (node, parentVisible = true) => {
         const visible = parentVisible && node.visible;
         return (visible && node.isMesh && node.userData.ownedByRig ? 1 : 0)
@@ -44,6 +83,7 @@ try {
       outlineCounts.push(rig.outlines.length);
       if (rig.demonOverlays.some((overlay) => overlay.visible)) failures.push({ label, overlay: 'visible in normal form' });
       rig.setDemon(true);
+      if (hero && visibleExpressionCount() < normalExpressionMeshes) failures.push({ label, expressions: 'demon form hid the base face' });
       if (rig.demonOverlays.some((overlay) => !overlay.visible)) failures.push({ label, overlay: 'hidden in demon form' });
       if (rig.demonOverlays.length && !label.startsWith('warmup')) overlayRigs.push(label);
       const routeSignatures = new Set();

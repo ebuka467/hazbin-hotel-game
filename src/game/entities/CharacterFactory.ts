@@ -9,6 +9,7 @@ import {
   DataTexture,
   DoubleSide,
   Group,
+  Float32BufferAttribute,
   IcosahedronGeometry,
   LinearFilter,
   Mesh,
@@ -29,11 +30,12 @@ import {
   type Texture,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { CelMaterial, OutlineMaterial } from '../rendering/CelMaterial';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
+import { CelMaterial, OutlineMaterial, type CharacterSurface } from '../rendering/CelMaterial';
 import type { CharacterDefinition, CustomCharacterConfig } from '../types';
-import { addIllustratedFace, addNPCFace, applyFabricPattern } from './CharacterFaces';
+import { addIllustratedFace, addNPCFace, addScreenFace, applyFabricPattern, applyPaintedGradient } from './CharacterFaces';
 import { addCharacterDetails, taperedTube, type CharacterDimensions } from './CharacterDetails';
-import { createHeadGeometry, createShoeGeometry, createTorsoGeometry } from './CharacterGeometry';
+import { createHeadGeometry, createPanelGeometry, createShoeGeometry, createTorsoGeometry } from './CharacterGeometry';
 import { animateCharacterRig } from './CharacterAnimation';
 
 let contactTexture: DataTexture | null = null;
@@ -81,6 +83,7 @@ interface PartOptions {
   rotation?: [number, number, number];
   outline?: boolean;
   ink?: number;
+  noBatch?: boolean;
 }
 
 export class CharacterRig {
@@ -116,6 +119,7 @@ export class CharacterRig {
   tail: Group | null = null;
   readonly wristProps: Group[] = [];
   readonly demonOverlays: Object3D[] = [];
+  readonly expressionMeshes: Mesh[] = [];
   private readonly swayBindings: SwayBinding[] = [];
   private readonly scrollingTextures: { texture: Texture; speed: number }[] = [];
   private readonly proceduralMaterialCache = new Map<string, CelMaterial>();
@@ -154,11 +158,11 @@ export class CharacterRig {
     this.swayBindings.push({ node, axis, base: node.rotation[axis], amount, phase });
   }
 
-  material(color: string, rim?: string, emissive?: string, emissiveStrength = 0): CelMaterial {
-    const key = `${color}|${rim ?? '#ff9cae'}|${emissive ?? ''}|${emissiveStrength}`;
+  material(color: string, rim?: string, emissive?: string, emissiveStrength = 0, surface: CharacterSurface = 'fabric'): CelMaterial {
+    const key = `${color}|${rim ?? '#ff5f87'}|${emissive ?? ''}|${emissiveStrength}|${surface}`;
     const cached = this.proceduralMaterialCache.get(key);
     if (cached) return cached;
-    const material = new CelMaterial({ color, rim: rim ?? '#ff9cae', emissive, emissiveStrength });
+    const material = new CelMaterial({ color, rim: rim ?? '#ff5f87', emissive, emissiveStrength, surface });
     this.proceduralMaterialCache.set(key, material);
     this.materials.push(material);
     this.ownedMaterials.add(material);
@@ -191,6 +195,7 @@ export class CharacterRig {
     if (options.scale) mesh.scale.set(...options.scale);
     if (options.rotation) mesh.rotation.set(...options.rotation);
     mesh.userData.ownedByRig = true;
+    if (options.noBatch) mesh.userData.noBatch = true;
     parent.add(mesh);
     if (options.outline !== false) {
       const ink = new OutlineMaterial(options.ink ?? 2);
@@ -202,6 +207,40 @@ export class CharacterRig {
       this.outlines.push(hull);
     }
     return mesh;
+  }
+
+  registerExpressionMesh(mesh: Mesh, center: Vector3, role: 'eye' | 'lid' | 'brow' | 'mouth'): void {
+    const source = mesh.geometry.getAttribute('position');
+    const express = new Float32Array(source.count * 3);
+    const blink = new Float32Array(source.count * 3);
+    const point = new Vector3();
+    for (let i = 0; i < source.count; i += 1) {
+      point.fromBufferAttribute(source, i);
+      const dx = point.x - center.x;
+      const dy = point.y - center.y;
+      const dz = point.z - center.z;
+      let ex = point.x + dx * 0.07;
+      let ey = point.y + dy * 0.10;
+      let ez = point.z + dz * 0.04;
+      let bx = point.x;
+      let by = point.y;
+      let bz = point.z;
+      if (role === 'brow') { ey += 0.028 + dx * 0.08; by -= 0.012; }
+      else if (role === 'lid') { ey += 0.008; by = center.y + dy * 0.08; }
+      else if (role === 'eye') { bx = center.x + dx * 1.02; by = center.y + dy * 0.09; bz = center.z + dz * 0.35; }
+      else if (role === 'mouth') { ex = point.x + dx * 0.10; ey = point.y + dy * 0.16; ez += 0.006; }
+      express.set([ex, ey, ez], i * 3);
+      blink.set([bx, by, bz], i * 3);
+    }
+    const expressAttribute = new Float32BufferAttribute(express, 3); expressAttribute.name = 'Express';
+    const blinkAttribute = new Float32BufferAttribute(blink, 3); blinkAttribute.name = 'Blink';
+    mesh.geometry.morphAttributes.position = [expressAttribute, blinkAttribute];
+    mesh.geometry.morphTargetsRelative = false;
+    mesh.userData.expressMorphIndex = 0;
+    mesh.userData.blinkMorphIndex = 1;
+    mesh.userData.noBatch = true;
+    mesh.updateMorphTargets();
+    this.expressionMeshes.push(mesh);
   }
 
   segment(parent: Object3D, from: Vector3, to: Vector3, radius: number, material: Material, outline = true): void {
@@ -237,8 +276,25 @@ export class CharacterRig {
     }
   }
 
+  protected updateExpressions(time: number, dt: number, state: RigAnimationState): void {
+    const smoothing = 1 - Math.exp(-dt * 20);
+    const actionPose = !['idle', 'run', 'sprint', 'jump', 'fall'].includes(state.action);
+    const effortTarget = state.action === 'ultimate' || state.action === 'hurt' ? 1
+      : actionPose ? Math.exp(-Math.pow((state.progress - 0.44) / 0.24, 2)) * 0.88 : state.demon ? 0.32 : 0;
+    const blinkClock = (time * 0.41 + this.height * 0.137) % 1;
+    const blinkTarget = actionPose && state.action !== 'idle' ? 0 : blinkClock > 0.965 ? Math.sin((blinkClock - 0.965) / 0.035 * Math.PI) : 0;
+    for (const mesh of this.expressionMeshes) {
+      if (!mesh.morphTargetInfluences) continue;
+      const expressIndex = (mesh.userData.expressMorphIndex as number | undefined) ?? 0;
+      const blinkIndex = (mesh.userData.blinkMorphIndex as number | undefined) ?? 1;
+      if (mesh.morphTargetInfluences[expressIndex] !== undefined) mesh.morphTargetInfluences[expressIndex] += (effortTarget - mesh.morphTargetInfluences[expressIndex]) * smoothing;
+      if (mesh.morphTargetInfluences[blinkIndex] !== undefined) mesh.morphTargetInfluences[blinkIndex] += (blinkTarget - mesh.morphTargetInfluences[blinkIndex]) * Math.min(1, smoothing * 1.8);
+    }
+  }
+
   animate(time: number, dt: number, state: RigAnimationState): void {
     animateCharacterRig(this, state, time, dt);
+    this.updateExpressions(time, dt, state);
     const smoothing = 1 - Math.exp(-dt * 20);
     const moving = state.grounded ? state.move : 0;
     for (const entry of this.scrollingTextures) entry.texture.offset.y = (time * entry.speed) % 1;
@@ -275,7 +331,7 @@ export class CharacterRig {
     for (const parent of groups) {
       const buckets = new Map<string, Mesh[]>();
       for (const child of [...parent.children]) {
-        if (!(child instanceof Mesh) || !child.userData.ownedByRig || child.userData.float || child.userData.spin) continue;
+        if (!(child instanceof Mesh) || !child.userData.ownedByRig || child.userData.noBatch || child.userData.float || child.userData.spin) continue;
         if (Array.isArray(child.material) || child.material.transparent || child.children.some((node) => node.name !== 'ink-hull')) continue;
         const hull = child.children.find((node) => node.name === 'ink-hull') as Mesh | undefined;
         const thickness = hull ? (hull.material as OutlineMaterial).uniforms.uThickness.value as number : 0;
@@ -495,15 +551,17 @@ function addHat(rig: CharacterRig, color: string, bandColor: string, y: number, 
 function addWeapon(rig: CharacterRig, id: CharacterDefinition['id'], colors: CharacterDefinition['colors']): void {
   rig.weapon.position.set(0, -rig.armLength * 0.52 + 0.07, 0.13);
   rig.rightElbow.add(rig.weapon);
-  const metal = rig.material('#2a1b28', '#ff9aaf');
-  const gold = rig.material('#d8aa5d', '#ffe4a1', '#7a4210', 0.1);
+  const metal = rig.material('#2a1b28', '#ff9aaf', undefined, 0, 'metal');
+  const gold = rig.material('#d8aa5d', '#ffe4a1', '#7a4210', 0.1, 'metal');
   const glow = rig.glow(colors.glow, 1.4);
   if (id === 'alastor') {
     rig.part(new CylinderGeometry(0.026, 0.032, 1.75, 8), metal, rig.weapon, { position: [0, -0.48, 0], ink: 1.5 });
-    rig.part(new CapsuleGeometry(0.105, 0.16, 4, 8), rig.material('#bd3344', '#ff8794'), rig.weapon, { position: [0, 0.47, 0], ink: 1.5 });
-    for (let y = 0.37; y < 0.58; y += 0.055) {
-      rig.part(new TorusGeometry(0.105, 0.008, 4, 12), gold, rig.weapon, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+    const radioCore = rig.material('#183426', '#7dff9b', '#63ff83', 1.65, 'metal');
+    rig.part(new CapsuleGeometry(0.108, 0.17, 6, 12), radioCore, rig.weapon, { position: [0, 0.47, 0], ink: 1.4 });
+    for (let y = 0.355; y < 0.60; y += 0.04) {
+      rig.part(new TorusGeometry(0.109, 0.009, 5, 16), metal, rig.weapon, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
     }
+    rig.part(new TorusGeometry(0.165, 0.009, 5, 24), rig.glow('#7dff8a', 1.8), rig.weapon, { position: [0, 0.47, 0], rotation: [0.35, 0, 0], outline: false });
   } else if (id === 'charlie') {
     rig.part(new CylinderGeometry(0.025, 0.03, 1.8, 8), gold, rig.weapon, { position: [0, -0.45, 0], ink: 1.4 });
     for (const x of [-0.14, 0, 0.14]) {
@@ -604,20 +662,22 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
   const primary = rig.material(colors.primary, colors.glow);
   applyFabricPattern(rig, primary, id);
   const secondary = rig.material(colors.secondary, '#bd5a83');
-  const skin = rig.material(colors.skin, '#ffc2c5');
-  const hair = rig.material(colors.hair, colors.glow);
-  const accent = rig.material(colors.accent, colors.glow, colors.glow, id === 'vox' ? 0.18 : 0.025);
+  applyPaintedGradient(rig, secondary, 'fabric');
+  const skin = rig.material(colors.skin, '#ffc2c5', undefined, 0, 'skin');
+  applyPaintedGradient(rig, skin, 'skin');
+  const hair = rig.material(colors.hair, colors.glow, undefined, 0, 'hair');
+  applyPaintedGradient(rig, hair, 'hair');
+  const accent = rig.material(colors.accent, colors.glow, colors.glow, id === 'vox' ? 0.18 : 0.025, id === 'lucifer' ? 'metal' : 'fabric');
 
-  // Sharp-shouldered suit block and tapered waist. Geometry is intentionally
-  // faceted so cel bands read like painted animation cels rather than plastic.
+  // Sharp-shouldered satin suit block, pinched waist and long needle limbs.
   rig.part(createTorsoGeometry(torsoHeight, id), primary, rig.torsoPivot, { ink: 2.2 });
   rig.part(new BoxGeometry(0.2, torsoHeight * 0.66, 0.035), secondary, rig.torsoPivot, {
     position: [0, torsoHeight * 0.57, 0.265], outline: false,
   });
   // Angular lapels and bow tie.
   if (!['carmilla', 'zestial'].includes(id)) for (const side of [-1, 1]) {
-    rig.part(new BoxGeometry(0.14, 0.58, 0.04), id === 'lucifer' ? accent : secondary, rig.torsoPivot, {
-      position: [side * 0.14, torsoHeight * 0.72, 0.292], rotation: [0, 0, side * -0.32], outline: false,
+    rig.part(createPanelGeometry([[side * -0.07, 0.29], [side * 0.09, 0.18], [side * 0.045, -0.3], [side * -0.025, -0.08]], 0.035, 0.006), id === 'lucifer' ? accent : secondary, rig.torsoPivot, {
+      position: [side * 0.14, torsoHeight * 0.72, 0.292], rotation: [0, 0, side * -0.28], outline: false,
     });
     rig.part(new ConeGeometry(0.16, 0.32, 4), primary, rig.torsoPivot, {
       position: [side * 0.46, torsoHeight * 0.91, 0], rotation: [0, 0, side * -Math.PI / 2], ink: 1.5,
@@ -634,7 +694,7 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
   }
   if (custom?.suit === 'victorian' || id === 'alastor' || id === 'lucifer') {
     for (const side of [-1, 1]) {
-      rig.part(new BoxGeometry(0.27, 0.8, 0.08), primary, rig.hips, {
+      rig.part(createPanelGeometry([[-0.145, 0.38], [0.145, 0.38], [0.16, -0.36], [side * 0.055, -0.91], [-0.14, -0.48]], 0.055, 0.009), primary, rig.hips, {
         position: [side * 0.18, -0.12, -0.23], rotation: [-0.15, 0, side * 0.08], ink: 1.5,
       });
     }
@@ -649,11 +709,11 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
     const lower = legLength - upper;
     leg.position.set(side * (id === 'zestial' ? 0.15 : 0.18), 0, 0);
     knee.position.set(0, -upper, 0);
-    rig.part(new CylinderGeometry(0.115, id === 'carmilla' ? 0.085 : 0.095, upper * 0.94, 8), legCloth, leg, {
+    rig.part(new CylinderGeometry(0.115, id === 'carmilla' ? 0.085 : 0.095, upper * 0.94, 12), legCloth, leg, {
       position: [0, -upper * 0.48, 0], ink: 1.65,
     });
-    rig.part(new SphereGeometry(0.092, 8, 6), legCloth, knee, { scale: [0.9, 0.78, 0.86], outline: false });
-    rig.part(new CylinderGeometry(0.095, id === 'carmilla' ? 0.055 : 0.068, lower * 0.92, 8), legCloth, knee, {
+    rig.part(new SphereGeometry(0.092, 12, 8), legCloth, knee, { scale: [0.9, 0.78, 0.86], outline: false });
+    rig.part(new CylinderGeometry(0.095, id === 'carmilla' ? 0.055 : 0.068, lower * 0.92, 12), legCloth, knee, {
       position: [0, -lower * 0.47, 0], ink: 1.55,
     });
     rig.part(createShoeGeometry(id === 'zestial' ? 0.18 : 0.21, 0.14, id === 'carmilla' ? 0.53 : 0.47, id === 'carmilla'), shoeMaterial, knee, {
@@ -670,14 +730,14 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
     const lower = armLength - upper;
     arm.position.set(side * (slenderShoulder(id) ? 0.43 : 0.47), y, z);
     elbow.position.set(0, -upper, 0);
-    rig.part(new CylinderGeometry(0.098, 0.073, upper * 0.94, 8), primary, arm, {
+    rig.part(new CylinderGeometry(0.098, 0.073, upper * 0.94, 12), primary, arm, {
       position: [0, -upper * 0.48, 0], ink: 1.55,
     });
-    rig.part(new SphereGeometry(0.073, 8, 6), primary, elbow, { scale: [0.95, 0.8, 0.9], outline: false });
+    rig.part(new SphereGeometry(0.073, 12, 8), primary, elbow, { scale: [0.95, 0.8, 0.9], outline: false });
     rig.part(new CylinderGeometry(0.074, 0.052, lower * 0.9, 8), primary, elbow, {
       position: [0, -lower * 0.45, 0], ink: 1.45,
     });
-    rig.part(new SphereGeometry(0.105, 10, 7), skin, elbow, {
+    rig.part(new SphereGeometry(0.105, 14, 10), skin, elbow, {
       position: [0, -lower * 0.94, 0.015], scale: [0.74, id === 'carmilla' ? 1.5 : 1.22, 0.66], ink: 1.35,
     });
   };
@@ -696,17 +756,9 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
 
   rig.headPivot.position.set(0, headY, 0);
   if (id === 'vox' || custom?.archetype === 'tv') {
-    rig.part(new BoxGeometry(0.84, 0.68, 0.56), secondary, rig.headPivot, { ink: 2.3 });
-    rig.part(new BoxGeometry(0.71, 0.54, 0.025), rig.material('#154553', colors.glow, colors.glow, 0.3), rig.headPivot, {
-      position: [0, 0, 0.294], outline: false,
-    });
-    for (const side of [-1, 1]) {
-      rig.part(new BoxGeometry(0.16, 0.045, 0.015), rig.glow(colors.glow, 1.8), rig.headPivot, {
-        position: [side * 0.17, 0.07, 0.315], rotation: [0, 0, side * -0.16], outline: false,
-      });
-    }
-    const smileCurve = new CatmullRomCurve3([new Vector3(-0.19, -0.1, 0.317), new Vector3(0, -0.18, 0.317), new Vector3(0.2, -0.08, 0.317)]);
-    rig.part(new TubeGeometry(smileCurve, 10, 0.018, 5, false), rig.glow(colors.glow, 1.7), rig.headPivot, { outline: false });
+    const casing = rig.material('#101824', colors.glow, undefined, 0, 'metal');
+    rig.part(new RoundedBoxGeometry(0.9, 0.74, 0.58, 4, 0.055), casing, rig.headPivot, { ink: 2.0 });
+    addScreenFace(rig, definition, custom);
     for (const side of [-1, 1]) {
       rig.segment(rig.headPivot, new Vector3(side * 0.18, 0.34, 0), new Vector3(side * 0.32, 0.72, 0), 0.018, secondary);
       rig.part(new SphereGeometry(0.045, 8, 6), rig.glow(colors.glow, 1.5), rig.headPivot, { position: [side * 0.32, 0.72, 0], outline: false });
@@ -723,8 +775,9 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
     });
     addFace(rig, definition, headRadius, headScale, custom);
     if (!['rosie', 'pentious', 'husk', 'carmilla', 'zestial'].includes(id)) {
-      rig.part(new SphereGeometry(0.44, 12, 10), hair, rig.headPivot, {
-        position: [0, 0.08, -0.095], scale: [0.96, 0.96, 0.74], ink: 1.8,
+      const croppedHair = id === 'alastor' || id === 'lucifer';
+      rig.part(new SphereGeometry(croppedHair ? 0.415 : 0.44, 24, 18), hair, rig.headPivot, {
+        position: [0, croppedHair ? 0.1 : 0.08, croppedHair ? -0.075 : -0.095], scale: croppedHair ? [0.93, 0.88, 0.66] : [0.96, 0.96, 0.74], ink: 1.8,
       });
     }
     if (id === 'vaggie') {
@@ -734,20 +787,20 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
     }
     if (id === 'velvette') {
       for (const side of [-1, 1]) {
-        rig.part(new SphereGeometry(0.26, 12, 8), hair, rig.headPivot, { position: [side * 0.33, 0.32, -0.04], ink: 1.7 });
+        rig.part(new SphereGeometry(0.26, 20, 14), hair, rig.headPivot, { position: [side * 0.33, 0.32, -0.04], ink: 1.7 });
       }
     }
     if (id === 'angel') {
-      rig.part(new IcosahedronGeometry(0.33, 1), hair, rig.headPivot, { position: [0, 0.27, -0.02], scale: [1.15, 0.6, 0.85], ink: 1.7 });
+      rig.part(new SphereGeometry(0.33, 22, 14), hair, rig.headPivot, { position: [0, 0.27, -0.02], scale: [1.15, 0.6, 0.85], ink: 1.7 });
       for (let i = 0; i < 5; i += 1) {
-        rig.part(new IcosahedronGeometry(0.19, 1), skin, rig.torsoPivot, {
+        rig.part(new SphereGeometry(0.19, 14, 10), skin, rig.torsoPivot, {
           position: [(i - 2) * 0.13, torsoHeight * 0.88 + Math.abs(i - 2) * -0.03, 0.21], outline: false,
         });
       }
     }
     // Graphic bangs sit in front of the hair shell and do not receive ink that
     // could bleed into the eyes.
-    if (!['charlie', 'vaggie', 'alastor', 'lucifer', 'carmilla', 'zestial'].includes(id)) for (const side of [-1, 0, 1]) {
+    if (!['charlie', 'vaggie', 'alastor', 'lucifer', 'carmilla', 'zestial', 'angel'].includes(id)) for (const side of [-1, 0, 1]) {
       rig.part(new ConeGeometry(0.13, 0.34, 5), hair, rig.headPivot, {
         position: [side * 0.16, 0.27 - Math.abs(side) * 0.03, 0.245], rotation: [0.38, 0, Math.PI + side * 0.22], outline: false,
       });
@@ -881,7 +934,8 @@ export function createNPCRig(kind: NPCArchetype, primaryColor: string, accentCol
   const primary = rig.material(primaryColor, accentColor);
   const dark = rig.material('#211620', '#8e4564');
   const skinColor = kind === 'exorcist' ? '#eee9df' : kind === 'cannibal' ? '#ead8c9' : kind === 'imp' ? '#c84d50' : '#ba8e9f';
-  const skin = rig.material(skinColor, '#ffc0c8');
+  const skin = rig.material(skinColor, '#ffc0c8', undefined, 0, 'skin');
+  applyPaintedGradient(rig, skin, 'skin');
   const glow = rig.glow(accentColor, 1.45);
 
   rig.part(new CylinderGeometry(short ? 0.28 : 0.34, 0.25, torsoH, 7), primary, rig.torsoPivot, { position: [0, torsoH * 0.5, 0], scale: [1, 1, 0.72], ink: 1.8 });
@@ -898,17 +952,18 @@ export function createNPCRig(kind: NPCArchetype, primaryColor: string, accentCol
   rig.headPivot.position.set(0, torsoH + (short ? 0.4 : 0.48), 0);
 
   if (kind === 'drone') {
-    rig.part(new BoxGeometry(0.72, 0.56, 0.45), dark, rig.headPivot, { ink: 1.8 });
+    rig.part(new RoundedBoxGeometry(0.72, 0.56, 0.45, 3, 0.045), dark, rig.headPivot, { ink: 1.8 });
     rig.part(new PlaneGeometry(0.57, 0.4), glow, rig.headPivot, { position: [0, 0, 0.232], outline: false });
     rig.part(new BoxGeometry(0.3, 0.05, 0.02), dark, rig.headPivot, { position: [0, 0.03, 0.245], outline: false });
   } else if (kind === 'exorcist') {
-    rig.part(new SphereGeometry(0.38, 12, 8), skin, rig.headPivot, { scale: [0.9, 1, 0.75], ink: 1.8 });
-    rig.part(new SphereGeometry(0.34, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), dark, rig.headPivot, { position: [0, 0.02, 0.11], rotation: [Math.PI / 2, 0, 0], outline: false });
-    for (const x of [-0.12, 0.12]) rig.part(new BoxGeometry(0.04, 0.2, 0.02), glow, rig.headPivot, { position: [x, 0.03, 0.32], rotation: [0, 0, x > 0 ? -0.3 : 0.3], outline: false });
+    rig.part(new SphereGeometry(0.38, 24, 18), skin, rig.headPivot, { scale: [0.9, 1, 0.75], ink: 1.8 });
+    rig.part(new SphereGeometry(0.385, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.43), dark, rig.headPivot, { position: [0, 0.035, -0.035], scale: [0.9, 1, 0.76], outline: false });
+    addNPCFace(rig, 'exorcist', '#ffd76a', 0.38, [0.9, 1, 0.75]);
     addWings(rig, rig.torsoPivot, 'feathered', '#e6e4df', torsoH * 0.7, 0.65, false, false);
-    rig.part(new TorusGeometry(0.34, 0.025, 6, 24), glow, rig.headPivot, { position: [0, 0.52, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+    const haloGold = rig.material('#e8bd5e', '#fff1b0', '#ffd76a', 1.6, 'metal');
+    rig.part(new TorusGeometry(0.34, 0.018, 8, 32), haloGold, rig.headPivot, { position: [0, 0.52, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
   } else {
-    rig.part(new SphereGeometry(short ? 0.32 : 0.37, 12, 8), skin, rig.headPivot, { scale: [0.9, 1, 0.8], ink: 1.8 });
+    rig.part(new SphereGeometry(short ? 0.32 : 0.37, 24, 18), skin, rig.headPivot, { scale: [0.9, 1, 0.8], ink: 1.8 });
     const npcHeadRadius = short ? 0.32 : 0.37;
     addNPCFace(rig, kind, accentColor, npcHeadRadius, [0.9, 1, 0.8]);
     if (kind === 'sinner' || kind === 'enforcer') {

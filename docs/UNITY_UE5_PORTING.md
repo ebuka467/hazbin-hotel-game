@@ -92,7 +92,7 @@ Persistent
 | Min Move Distance | **0** |
 | Step Offset | **0.35 m** |
 | Slope Limit | **45°** |
-| Collision layers | Player vs WorldSolid/EnemyHurtbox; ignore VFX/Decal/FaceCard |
+| Collision layers | Player vs WorldSolid/EnemyHurtbox; ignore VFX/Decal/FaceNoInk |
 
 `SK_Character` feet sit at local `Y=0`; do not offset the visual to compensate for a capsule centered elsewhere.
 

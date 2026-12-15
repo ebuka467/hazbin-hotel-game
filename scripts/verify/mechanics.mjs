@@ -110,12 +110,53 @@ try {
   await page.keyboard.press('KeyM');
   const muteKeyMuted = await page.evaluate(() => !window.__hazbinGame.store.data.settings.audio);
 
+  // Drive the real React overlay: camera/stage focus follows the active speaker,
+  // and a queued conversation remounts at line zero instead of inheriting line one.
+  await page.evaluate(() => {
+    const game = window.__hazbinGame;
+    game.startGame('charlie');
+    game.closeDialogue(false);
+    const first = [{ speaker: 'Vaggie', characterId: 'vaggie', text: 'First conversation, line one.' }, { speaker: 'Charlie', characterId: 'charlie', text: 'First conversation, line two.' }];
+    const queued = [{ speaker: 'Vaggie', characterId: 'vaggie', text: 'Second conversation starts here.' }, { speaker: 'Husk', characterId: 'husk', text: 'Must not inherit this index.' }];
+    game.showDialogue(first);
+    game.showDialogue(queued);
+  });
+  const advanceDialogue = async (speaker) => {
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => !document.querySelector('.dialogue-footer')?.textContent?.includes('SKIP TYPEWRITER'), null, { polling: 50, timeout: 15000 });
+    await page.keyboard.press('Enter');
+    try {
+      await page.waitForFunction((expected) => document.querySelector('.dialogue-speaker strong')?.textContent === expected, speaker, { polling: 50, timeout: 15000 });
+    } catch (error) {
+      const state = await page.evaluate(() => ({ speaker: document.querySelector('.dialogue-speaker strong')?.textContent, footer: document.querySelector('.dialogue-footer')?.textContent, line: window.__hazbinGame.dialogueLineIndex, active: window.__hazbinGame.dialogueActive, queue: window.__hazbinGame.dialogueQueue.length }));
+      throw new Error(`Dialogue advance to ${speaker} failed: ${JSON.stringify(state)}`, { cause: error });
+    }
+  };
+  await page.waitForFunction(() => document.querySelector('.dialogue-speaker strong')?.textContent === 'Vaggie', null, { polling: 50, timeout: 15000 });
+  await advanceDialogue('Charlie');
+  const dialogueCinema = await page.evaluate(() => {
+    const game = window.__hazbinGame;
+    game.frame(game.lastFrame + 1000 / 60);
+    return { activeLine: game.dialogueLineIndex, playerFocusError: game.stageFocus.distanceTo(game.player.position) };
+  });
+  await advanceDialogue('Vaggie');
+  Object.assign(dialogueCinema, await page.evaluate(() => {
+    const game = window.__hazbinGame;
+    game.frame(game.lastFrame + 1000 / 60);
+    const vaggie = game.world.hotelActors.find((actor) => actor.id === 'vaggie');
+    const result = { queuedLine: game.dialogueLineIndex, vaggieFocusError: game.stageFocus.distanceTo(vaggie.position) };
+    game.closeDialogue(false);
+    game.showTitle(true);
+    return result;
+  }));
+
   assert.equal(report.length, 9);
   assert.equal(creatorDeployInView, true);
   assert.equal(customDeployed, true);
   assert.equal(muteKeyMuted, true);
+  assert.deepEqual(dialogueCinema, { activeLine: 1, playerFocusError: 0, queuedLine: 0, vaggieFocusError: 0 });
   assert.deepEqual(issues, []);
-  console.log(JSON.stringify({ report, creatorDeployInView, customDeployed, muteKeyMuted, issues, passed: 14 }, null, 2));
+  console.log(JSON.stringify({ report, creatorDeployInView, customDeployed, muteKeyMuted, dialogueCinema, issues, passed: 15 }, null, 2));
 } finally {
   await browser.close();
 }

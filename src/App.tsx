@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Game } from './game/Game';
 import type { CharacterId, DialogueMessage, GameSnapshot, GameView, ToastMessage } from './game/types';
 import { TitleScreen } from './components/TitleScreen';
@@ -17,6 +17,7 @@ export default function App() {
   const [view, setView] = useState<GameView>('title');
   const [snapshot, setSnapshot] = useState<GameSnapshot | null>(null);
   const [dialogue, setDialogue] = useState<DialogueMessage[] | null>(null);
+  const [dialogueKey, setDialogueKey] = useState(0);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [bark, setBark] = useState<{ text: string; characterId: CharacterId; id: number } | null>(null);
   const [storeTick, setStoreTick] = useState(0);
@@ -33,7 +34,10 @@ export default function App() {
           setView(nextView);
           if (nextView === 'title') { setToasts([]); setBark(null); setSnapshot(null); }
         },
-        onDialogue: setDialogue,
+        onDialogue: (messages) => {
+          setDialogue(messages);
+          if (messages) setDialogueKey((key) => key + 1);
+        },
         onToast: (toast) => {
           setToasts((current) => [...current.slice(-2), toast]);
           const timer = window.setTimeout(() => setToasts((current) => current.filter((item) => item.id !== toast.id)), toast.eyebrow.includes('CHARACTER') ? 6500 : 4800);
@@ -59,6 +63,9 @@ export default function App() {
     };
   }, []);
 
+  const closeDialogue = useCallback(() => { game?.closeDialogue(); }, [game]);
+  const focusDialogueLine = useCallback((index: number) => { game?.setDialogueLine(index); }, [game]);
+
   const inRun = view === 'playing' || view === 'paused' || view === 'map';
   return (
     <main className={`game-shell view-${view} ${snapshot?.ultimateActive ? 'is-demon' : ''}`}>
@@ -73,7 +80,7 @@ export default function App() {
           {inRun && snapshot && <HUD game={game} snapshot={snapshot} dimmed={view !== 'playing' || Boolean(dialogue)} bark={bark} />}
           {view === 'paused' && <PauseScreen game={game} storeTick={storeTick} />}
           {view === 'map' && <MapScreen game={game} snapshot={snapshot} tab={mapTab} setTab={setMapTab} storeTick={storeTick} />}
-          {dialogue && <DialogueOverlay messages={dialogue} custom={game.store.data.custom} onClose={() => game.closeDialogue()} />}
+          {dialogue && <DialogueOverlay key={dialogueKey} messages={dialogue} custom={game.store.data.custom} onClose={closeDialogue} onLineChange={focusDialogueLine} />}
           <ToastStack toasts={toasts} />
           {view === 'playing' && snapshot?.dead && !dialogue && <DeathScreen onRespawn={() => game.respawn()} onTitle={() => game.showTitle()} />}
         </div>

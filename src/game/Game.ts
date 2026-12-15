@@ -10,7 +10,7 @@ import {
   WebGLRenderer,
 } from 'three';
 import { AudioManager } from './core/AudioManager';
-import { CameraRig } from './core/CameraRig';
+import { CameraRig, type CinematicShot } from './core/CameraRig';
 import { InputManager } from './core/InputManager';
 import { CHARACTERS, getCharacter } from './data/characters';
 import { BRIEFING, COMBAT_BARKS, DISTRICT_CLEARS, DISTRICT_INTROS } from './data/dialogue';
@@ -19,6 +19,8 @@ import { Player, type CombatModifiers } from './entities/Player';
 import { NPC, NPCManager } from './entities/NPC';
 import { PostFX } from './rendering/PostFX';
 import { updateCelRendering } from './rendering/CelMaterial';
+import { StageLighting } from './rendering/StageLighting';
+import { updateVolumetricRendering } from './rendering/VolumetricMaterial';
 import { ProgressionStore } from './systems/ProgressionStore';
 import { VFXSystem, type Projectile } from './systems/VFXSystem';
 import { World } from './world/World';
@@ -76,6 +78,7 @@ export class Game {
   private readonly input: InputManager;
   private readonly cameraRig: CameraRig;
   private readonly postFX: PostFX;
+  private readonly stageLighting: StageLighting;
   private readonly resizeObserver: ResizeObserver;
   private view: GameView = 'title';
   private overlayReturn: 'title' | 'paused' = 'title';
@@ -96,17 +99,20 @@ export class Game {
   private dialogueActive = false;
   private dialogueQueue: QueuedDialogue[] = [];
   private currentDialogue: QueuedDialogue | null = null;
+  private dialogueLineIndex = 0;
   private interactQueued = false;
   private extermination: { active: boolean; time: number; wave: number; nextWave: number; kills: number } | null = null;
   private toastId = 1;
   private disposed = false;
+  private readonly cinematicShot: CinematicShot = { kind: 'dialogue', target: new Vector3(), forward: new Vector3(0, 0, 1) };
+  private readonly stageFocus = new Vector3();
 
   constructor(private readonly container: HTMLElement, private readonly callbacks: GameCallbacks) {
     const settings = this.store.data.settings;
     this.renderer = new WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
     this.renderer.outputColorSpace = SRGBColorSpace;
     this.renderer.toneMapping = ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.domElement.className = 'game-canvas';
     this.renderer.domElement.setAttribute('aria-label', 'Pride Ring 3D game viewport');
@@ -145,6 +151,7 @@ export class Game {
     this.vfx.projectileHitTest = (projectile, position) => this.handleProjectileHit(projectile, position);
     this.cameraRig = new CameraRig(this.camera, this.world);
     this.cameraRig.shakeEnabled = settings.shake;
+    this.stageLighting = new StageLighting(this.scene);
     this.postFX = new PostFX(this.renderer, this.scene, this.camera, settings.quality === 'cinema');
     this.input = new InputManager(this.renderer.domElement, {
       onPause: () => this.handleEscape(),
@@ -180,7 +187,9 @@ export class Game {
     const ratio = Math.min(window.devicePixelRatio || 1, settings.quality === 'cinema' ? 1.4 : 1);
     this.renderer.setPixelRatio(ratio);
     this.postFX.bloom.enabled = settings.bloom;
-    this.postFX.bloom.strength = settings.quality === 'cinema' ? 0.62 : 0.42;
+    this.postFX.bloom.strength = settings.quality === 'cinema' ? 0.44 : 0.28;
+    this.postFX.bloom.threshold = settings.quality === 'cinema' ? 1.12 : 1.2;
+    this.postFX.bloom.radius = settings.quality === 'cinema' ? 0.38 : 0.3;
     this.postFX.setQuality(settings.quality === 'cinema');
     this.player.setOutlines(settings.outlines);
     this.world.hotelActors.forEach((actor) => actor.rig?.setOutlines(settings.outlines));
@@ -461,6 +470,9 @@ export class Game {
           }
         }
       }
+    } else if (this.view === 'playing' && this.dialogueActive) {
+      this.player.animatePreview(this.elapsed, realDt);
+      this.vfx.update(realDt * 0.12, this.camera);
     } else if (this.view === 'title' || this.view === 'roster' || this.view === 'creator') {
       this.player.rig.root.rotation.y = this.view === 'title' ? 0.1 + Math.sin(this.elapsed * 0.3) * 0.08 : Math.sin(this.elapsed * 0.42) * 0.32;
       this.player.animatePreview(this.elapsed, realDt);
@@ -468,8 +480,45 @@ export class Game {
     }
 
     const cameraDt = this.view === 'paused' || this.view === 'map' ? realDt * 0.15 : realDt;
-    this.cameraRig.update(cameraDt, this.elapsed, this.player.position, this.player.traversal, this.player.demon);
-    this.world.update(this.elapsed, this.dialogueActive ? 0 : realDt, this.camera.position);
+    let shot: CinematicShot | null = null;
+    let shotRig = this.player.rig;
+    this.stageFocus.copy(this.player.position);
+    if (this.dialogueActive && this.view === 'playing') {
+      const speaker = this.currentDialogue?.messages[this.dialogueLineIndex]?.characterId ?? this.currentDialogue?.messages[0]?.characterId;
+      const actor = this.world.hotelActors.find((candidate) => candidate.id === speaker && candidate.rig?.root.visible);
+      shotRig = actor?.rig ?? this.player.rig;
+      if (actor) this.stageFocus.copy(actor.position);
+      shotRig.headPivot.getWorldPosition(this.cinematicShot.target);
+      this.cinematicShot.kind = 'dialogue';
+      this.cinematicShot.forward.set(Math.sin(shotRig.root.rotation.y), 0, Math.cos(shotRig.root.rotation.y));
+      shot = this.cinematicShot;
+    } else if (this.view === 'playing' && this.player.currentAction === 'ultimate' && this.player.actionProgress < 0.32) {
+      this.player.rig.headPivot.getWorldPosition(this.cinematicShot.target);
+      this.cinematicShot.kind = 'ultimate';
+      this.cinematicShot.forward.copy(this.player.forward);
+      shot = this.cinematicShot;
+    }
+    if (shot) this.world.objectiveMarker.visible = false;
+    this.cameraRig.update(cameraDt, this.elapsed, this.player.position, this.player.traversal, this.player.demon, shot);
+    const stageMode = this.view === 'title' ? 'title' : this.view === 'roster' || this.view === 'creator' ? 'preview' : 'play';
+    const stageDefinition = shotRig === this.player.rig ? this.player.definition : getCharacter(shotRig.characterId as CharacterId, this.store.data.custom);
+    this.stageLighting.update({
+      dt: realDt,
+      time: this.elapsed,
+      camera: this.camera,
+      focus: this.stageFocus,
+      height: shotRig.height * shotRig.root.scale.y,
+      mode: stageMode,
+      district: this.activeDistrict.id,
+      characterId: stageDefinition.id,
+      characterGlow: stageDefinition.colors.glow,
+      demon: shotRig === this.player.rig && this.player.demon,
+      cinematic: Boolean(shot),
+      cinemaQuality: this.store.data.settings.quality === 'cinema',
+    });
+    this.world.update(this.elapsed, realDt, this.camera.position);
+    updateVolumetricRendering(this.elapsed);
+    this.postFX.setCinematicFocus(this.cameraRig.focusDistance, this.cameraRig.cinematicStrength);
     if (this.scene.fog instanceof FogExp2) {
       updateCelRendering(this.elapsed, this.container.clientWidth, this.container.clientHeight, this.scene.fog.color, this.scene.fog.density);
     } else {
@@ -478,7 +527,8 @@ export class Game {
     if (this.store.data.settings.quality === 'performance' && !this.store.data.settings.bloom) {
       this.renderer.render(this.scene, this.camera);
     } else {
-      this.postFX.render(this.elapsed, Math.min(1, this.player.hitStatic), this.player.damageFlash);
+      const cinematicStatic = 1 - this.cameraRig.cinematicStrength * 0.82;
+      this.postFX.render(this.elapsed, Math.min(1, this.player.hitStatic) * cinematicStatic, this.player.damageFlash);
     }
     this.snapshotTimer -= realDt;
     if (this.snapshotTimer <= 0) {
@@ -800,6 +850,12 @@ export class Game {
     this.toast('EXTERMINATION FAILED', 'Heaven wins this round', `${reason} Ring the beacon to retry.`, 'crimson');
   }
 
+  /** Keeps cinematic framing/lighting synchronized with React's active dialogue line. */
+  setDialogueLine(index: number): void {
+    if (!this.currentDialogue) return;
+    this.dialogueLineIndex = Math.max(0, Math.min(this.currentDialogue.messages.length - 1, Math.floor(index)));
+  }
+
   private showDialogue(messages: DialogueMessage[], onComplete?: () => void): void {
     this.dialogueQueue.push({ messages, onComplete });
     if (!this.dialogueActive) this.nextDialogue();
@@ -819,6 +875,7 @@ export class Game {
     }
     this.dialogueActive = true;
     this.currentDialogue = next;
+    this.dialogueLineIndex = 0;
     this.input.enabled = false;
     this.input.reset();
     this.input.release();
@@ -920,6 +977,9 @@ export class Game {
     this.npcs.dispose();
     this.vfx.dispose();
     this.audio.dispose();
+    this.stageLighting.dispose();
+    this.world.dispose();
+    this.postFX.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

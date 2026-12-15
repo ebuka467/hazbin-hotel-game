@@ -8,7 +8,6 @@ import {
   InstancedMesh,
   Mesh,
   MeshBasicMaterial,
-  MeshToonMaterial,
   OctahedronGeometry,
   Object3D,
   PlaneGeometry,
@@ -20,6 +19,7 @@ import {
   Vector3,
 } from 'three';
 import type { DistrictDefinition } from '../types';
+import { StageMaterial } from '../rendering/StageMaterial';
 
 export class SignalTower {
   readonly group = new Group();
@@ -45,8 +45,8 @@ export class SignalTower {
     this.group.position.copy(this.position);
     this.group.name = `tower-${district.id}`;
 
-    const dark = new MeshToonMaterial({ color: district.event ? '#4e5364' : '#231724' });
-    const trim = new MeshToonMaterial({ color: district.event ? '#c7c4b8' : '#594050' });
+    const dark = new StageMaterial({ color: district.event ? '#4e5364' : '#231724' });
+    const trim = new StageMaterial({ color: district.event ? '#c7c4b8' : '#594050' });
     this.glowMaterial = new MeshBasicMaterial({ color: new Color(district.color).multiplyScalar(1.65) });
     this.glowMaterial.toneMapped = false;
 

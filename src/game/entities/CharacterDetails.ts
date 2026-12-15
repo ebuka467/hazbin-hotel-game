@@ -14,9 +14,6 @@ import {
   MeshBasicMaterial,
   PlaneGeometry,
   RingGeometry,
-  RepeatWrapping,
-  Shape,
-  ShapeGeometry,
   SphereGeometry,
   SRGBColorSpace,
   TorusGeometry,
@@ -25,7 +22,8 @@ import {
   type Material,
 } from 'three';
 import type { CharacterRig } from './CharacterFactory';
-import { createShoeGeometry } from './CharacterGeometry';
+import { createPanelGeometry, createShoeGeometry } from './CharacterGeometry';
+import { applyPaintedGradient } from './CharacterFaces';
 import type { CharacterDefinition, CustomCharacterConfig } from '../types';
 
 export interface CharacterDimensions {
@@ -36,14 +34,11 @@ export interface CharacterDimensions {
   headY: number;
 }
 
-function polygon(points: [number, number][]): ShapeGeometry {
-  const shape = new Shape();
-  points.forEach(([x, y], index) => index === 0 ? shape.moveTo(x, y) : shape.lineTo(x, y));
-  shape.closePath();
-  return new ShapeGeometry(shape, 4);
+function polygon(points: [number, number][]): ReturnType<typeof createPanelGeometry> {
+  return createPanelGeometry(points);
 }
 
-export function taperedTube(curve: CatmullRomCurve3, radius: number, segments = 20, sides = 8): TubeGeometry {
+export function taperedTube(curve: CatmullRomCurve3, radius: number, segments = 24, sides = 10): TubeGeometry {
   const geometry = new TubeGeometry(curve, segments, radius, sides, false);
   const positions = geometry.getAttribute('position');
   const center = new Vector3();
@@ -126,8 +121,9 @@ function addCostumeFoundation(rig: CharacterRig, definition: CharacterDefinition
   const { id, colors } = definition;
   const ivory = rig.material('#f4eadb', '#ffd4c7');
   const dark = rig.material('#1b1320', '#b54a72');
-  const metal = rig.material('#d6a85c', '#ffe2a0', '#8a4d14', 0.1);
-  const skin = rig.material(colors.skin, '#ffc2c5');
+  const metal = rig.material('#d6a85c', '#ffe2a0', '#8a4d14', 0.1, 'metal');
+  const skin = rig.material(colors.skin, '#ffc2c5', undefined, 0, 'skin');
+  applyPaintedGradient(rig, skin, 'skin');
   const longNeck = id === 'carmilla' || id === 'zestial';
   rig.part(new CylinderGeometry(longNeck ? 0.095 : 0.115, longNeck ? 0.12 : 0.15, longNeck ? 0.52 : 0.4, 10), id === 'vox' ? dark : skin, rig.torsoPivot, {
     position: [0, d.torsoHeight + (longNeck ? 0.19 : 0.12), 0], ink: 1.4,
@@ -162,7 +158,7 @@ function addCostumeFoundation(rig: CharacterRig, definition: CharacterDefinition
     if (id !== 'carmilla') rig.part(new CylinderGeometry(0.088, 0.082, 0.13, 8), id === 'alastor' ? dark : ivory, elbow, {
       position: [0, -d.armLength * 0.31, 0], outline: false,
     });
-    const fingerMaterial = ['alastor', 'vox', 'zestial'].includes(id) ? dark : skin;
+    const fingerMaterial = id === 'vox' ? rig.material('#218fa8', colors.glow, '#3de7ff', 0.32, 'skin') : ['alastor', 'zestial'].includes(id) ? dark : skin;
     for (let finger = -1; finger <= 1; finger += 1) {
       rig.part(new CylinderGeometry(0.014, 0.021, 0.13 + (finger === 0 ? 0.025 : 0), 6), fingerMaterial, elbow, {
         position: [finger * 0.043, -d.armLength * 0.535, 0.035], rotation: [0.08, 0, finger * -0.08], outline: false,
@@ -190,8 +186,9 @@ function addCostumeFoundation(rig: CharacterRig, definition: CharacterDefinition
 
 function addHairAndHeadDetails(rig: CharacterRig, definition: CharacterDefinition): void {
   const { id, colors } = definition;
-  const hair = rig.material(colors.hair, colors.glow);
-  const highlight = rig.material(new Color(colors.hair).lerp(new Color('#fff4dc'), 0.36).getStyle(), colors.glow);
+  const hair = rig.material(colors.hair, colors.glow, undefined, 0, 'hair');
+  applyPaintedGradient(rig, hair, 'hair');
+  const highlight = rig.material(new Color(colors.hair).lerp(new Color('#fff4dc'), 0.36).getStyle(), colors.glow, undefined, 0, 'hair');
   if (id === 'charlie') {
     const back = new Group();
     rig.headPivot.add(back);
@@ -205,7 +202,7 @@ function addHairAndHeadDetails(rig: CharacterRig, definition: CharacterDefinitio
     lock(rig, rig.headPivot, [new Vector3(-0.29, 0.34, 0.18), new Vector3(-0.04, 0.43, 0.28), new Vector3(0.24, 0.25, 0.3), new Vector3(0.3, 0.08, 0.24)], 0.105, hair, 1.5);
     lock(rig, rig.headPivot, [new Vector3(-0.24, 0.39, 0.24), new Vector3(-0.02, 0.43, 0.33), new Vector3(0.2, 0.28, 0.34)], 0.027, highlight, 0.8);
   } else if (id === 'vaggie') {
-    const tips = rig.material('#e7b5c8', colors.glow);
+    const tips = rig.material('#e7b5c8', colors.glow, '#ff9bb5', 0.06, 'hair');
     for (const side of [-1, 1]) {
       lock(rig, rig.headPivot, [new Vector3(side * 0.31, 0.1, -0.12), new Vector3(side * 0.38, -0.48, -0.2), new Vector3(side * 0.29, -1.04, -0.12)], 0.11, hair);
       lock(rig, rig.headPivot, [new Vector3(side * 0.29, -0.75, -0.14), new Vector3(side * 0.28, -1.03, -0.1)], 0.065, tips, 1);
@@ -216,6 +213,13 @@ function addHairAndHeadDetails(rig: CharacterRig, definition: CharacterDefinitio
       lock(rig, rig.headPivot, [new Vector3(side * 0.13, 0.37, 0.12), new Vector3(side * 0.35, 0.44, 0.14), new Vector3(side * 0.48, 0.3, 0.05)], 0.11, hair);
     }
     lock(rig, rig.headPivot, [new Vector3(-0.2, 0.35, 0.22), new Vector3(0.02, 0.46, 0.3), new Vector3(0.25, 0.3, 0.24)], 0.085, hair);
+    const tipHair = rig.material('#7f1c32', '#7dff9b', '#ff3152', 0.08, 'hair');
+    for (const side of [-1, 1]) for (let tier = 0; tier < 2; tier += 1) {
+      lock(rig, rig.headPivot, [new Vector3(side * 0.24, 0.22 - tier * 0.13, -0.02), new Vector3(side * (0.42 + tier * 0.04), 0.2 - tier * 0.12, 0.02), new Vector3(side * (0.57 + tier * 0.05), 0.29 - tier * 0.17, -0.02)], 0.075 - tier * 0.012, tier ? tipHair : hair, 1.1);
+    }
+    for (let i = -2; i <= 2; i += 1) {
+      lock(rig, rig.headPivot, [new Vector3(i * 0.105, 0.34 - Math.abs(i) * 0.025, -0.18), new Vector3(i * 0.155, 0.02, -0.36), new Vector3(i * 0.22 + Math.sign(i) * 0.035, -0.29 + Math.abs(i) * 0.055, -0.27)], 0.098, i === 0 ? tipHair : hair, 1.15);
+    }
   } else if (id === 'velvette') {
     const ribbon = rig.material(colors.accent, colors.glow);
     for (const side of [-1, 1]) {
@@ -227,7 +231,7 @@ function addHairAndHeadDetails(rig: CharacterRig, definition: CharacterDefinitio
       rig.part(new TorusGeometry(0.075, 0.016, 6, 18), rig.glow(colors.glow, 1.2), rig.headPivot, { position: [side * 0.37, -0.12, 0.12], outline: false });
     }
   } else if (id === 'husk') {
-    const fur = rig.material('#80666a', '#ffc59f');
+    const fur = rig.material('#80666a', '#ffc59f', undefined, 0, 'hair');
     for (const side of [-1, 1]) for (let i = 0; i < 3; i += 1) {
       rig.part(new ConeGeometry(0.09, 0.28, 5), fur, rig.headPivot, {
         position: [side * (0.34 + i * 0.035), -0.06 - i * 0.09, 0.12], rotation: [0, 0, side * -1.15], ink: 1.1,
@@ -242,7 +246,7 @@ function addCharacterSpecifics(rig: CharacterRig, definition: CharacterDefinitio
   const { id, colors } = definition;
   const dark = rig.material('#1b1320', '#b54a72');
   const accent = rig.material(colors.accent, colors.glow);
-  const metal = rig.material('#d6a85c', '#ffe2a0', '#8a4d14', 0.1);
+  const metal = rig.material('#d6a85c', '#ffe2a0', '#8a4d14', 0.1, 'metal');
   if (id === 'vaggie') {
     const cloth = rig.material('#d9d4ce', colors.glow);
     rig.part(polygon([[-0.31, d.torsoHeight * 0.88], [-0.25, d.torsoHeight * 0.18], [0.25, d.torsoHeight * 0.18], [0.31, d.torsoHeight * 0.88], [0, d.torsoHeight * 0.76]]), cloth, rig.torsoPivot, {
@@ -276,23 +280,13 @@ function addCharacterSpecifics(rig: CharacterRig, definition: CharacterDefinitio
     if (id === 'velvette') rig.part(new TorusGeometry(0.15, 0.025, 6, 20), dark, rig.torsoPivot, { position: [0, d.torsoHeight + 0.03, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
   }
   if (id === 'vox') {
-    const bezel = rig.material('#080e18', colors.glow);
+    const bezel = rig.material('#080e18', colors.glow, undefined, 0, 'metal');
     for (const side of [-1, 1]) {
       rig.part(new BoxGeometry(0.045, 0.61, 0.045), bezel, rig.headPivot, { position: [side * 0.375, 0, 0.315], outline: false });
       rig.part(new CylinderGeometry(0.048, 0.048, 0.04, 12), metal, rig.headPivot, { position: [side * 0.445, -0.15, 0.12], rotation: [0, 0, Math.PI / 2], outline: false });
       for (let i = 0; i < 4; i += 1) rig.part(new BoxGeometry(0.02, 0.025, 0.2), bezel, rig.headPivot, { position: [side * 0.427, 0.17 - i * 0.06, -0.02], outline: false });
     }
     for (const y of [-0.295, 0.295]) rig.part(new BoxGeometry(0.78, 0.04, 0.045), bezel, rig.headPivot, { position: [0, y, 0.315], outline: false });
-    const scanCanvas = document.createElement('canvas'); scanCanvas.width = scanCanvas.height = 64;
-    const scanContext = scanCanvas.getContext('2d')!;
-    scanContext.clearRect(0, 0, 64, 64); scanContext.fillStyle = 'rgba(255,255,255,.52)';
-    for (let y = 0; y < 64; y += 4) scanContext.fillRect(0, y, 64, 1);
-    const scanTexture = new CanvasTexture(scanCanvas); scanTexture.wrapS = scanTexture.wrapT = RepeatWrapping; scanTexture.repeat.set(1, 2);
-    rig.ownedTextures.add(scanTexture); rig.registerTextureScroll(scanTexture, 0.12);
-    const scanMaterial = new MeshBasicMaterial({ map: scanTexture, color: '#06131d', transparent: true, opacity: 0.5, depthWrite: false });
-    scanMaterial.toneMapped = false; rig.ownedMaterials.add(scanMaterial);
-    const scanlines = rig.part(new PlaneGeometry(0.69, 0.52), scanMaterial, rig.headPivot, { position: [0, 0, 0.327], outline: false });
-    scanlines.renderOrder = 5;
     const cable = new CatmullRomCurve3([new Vector3(0, 0.2, -0.18), new Vector3(0.4, -0.1, -0.55), new Vector3(-0.2, -0.4, -1.0), new Vector3(0.25, -0.25, -1.4)]);
     const cableGroup = new Group();
     rig.hips.add(cableGroup);
@@ -328,6 +322,14 @@ function addCharacterSpecifics(rig: CharacterRig, definition: CharacterDefinitio
       rig.part(new TubeGeometry(chain, 12, 0.014, 5, false), metal, rig.torsoPivot, { outline: false });
     }
   }
+  if (id === 'charlie' || id === 'lucifer') {
+    const haloGold = rig.material('#e9bd5f', '#fff0b0', '#ffd86a', id === 'lucifer' ? 1.1 : 0.82, 'metal');
+    const halo = rig.part(new TorusGeometry(id === 'lucifer' ? 0.36 : 0.29, 0.012, 8, 48), haloGold, rig.headPivot, {
+      position: [0, id === 'lucifer' ? 1.02 : 0.64, -0.02], rotation: [Math.PI / 2 + 0.12, 0, 0], outline: false,
+    });
+    halo.userData.spin = id === 'lucifer' ? 0.16 : -0.12;
+    for (const side of [-1, 1]) rig.part(createPanelGeometry([[side * 0.25, d.torsoHeight * 0.84], [side * 0.21, d.torsoHeight * 0.25], [side * 0.18, d.torsoHeight * 0.25], [side * 0.22, d.torsoHeight * 0.84]], 0.018, 0.004), haloGold, rig.torsoPivot, { position: [0, 0, 0.318], outline: false });
+  }
   if (id === 'lucifer') {
     const snake = new CatmullRomCurve3([new Vector3(-0.31, 0.45, 0.08), new Vector3(0, 0.49, 0.35), new Vector3(0.31, 0.53, 0.08), new Vector3(0.22, 0.72, 0.12)]);
     rig.part(new TubeGeometry(snake, 18, 0.035, 7, false), rig.material('#6c9b5b', '#ffd76a'), rig.headPivot, { outline: false });
@@ -349,6 +351,16 @@ function addCharacterSpecifics(rig: CharacterRig, definition: CharacterDefinitio
 function addUniqueDemonDetails(rig: CharacterRig, definition: CharacterDefinition, d: CharacterDimensions): void {
   const { id, colors } = definition;
   const glow = rig.glow(colors.glow, 1.45, 0.78);
+  if (id === 'alastor') {
+    const radioGreen = rig.glow('#7dff8a', 1.85, 0.88);
+    for (let i = 0; i < 6; i += 1) {
+      const rune = new Group(); rune.position.set(0, 1.15 + i * 0.34, 0); rune.userData.float = true; rune.userData.baseY = rune.position.y;
+      rig.demonGroup.add(rune);
+      rig.part(new TorusGeometry(0.085, 0.008, 5, 18, Math.PI * (1.25 + (i % 2) * 0.45)), radioGreen, rune, { rotation: [0, 0, i * 0.7], outline: false });
+      rig.segment(rune, new Vector3(-0.045, -0.07, 0), new Vector3(0.05, 0.08, 0), 0.007, radioGreen, false);
+      if (i % 2 === 0) rig.segment(rune, new Vector3(-0.065, 0.025, 0), new Vector3(0.065, -0.025, 0), 0.006, radioGreen, false);
+    }
+  }
   if (id === 'vox') {
     for (let i = 0; i < 3; i += 1) {
       const screen = new Group();
@@ -403,8 +415,9 @@ function addOverlordSpecifics(rig: CharacterRig, definition: CharacterDefinition
     const ivory = rig.material('#f2ede7', colors.glow, '#fff2e8', 0.12);
     const black = rig.material('#19171e', '#b63c58');
     const carmine = rig.material('#a82542', '#ff7181');
-    const hair = rig.material(colors.hair, colors.glow);
-    const streak = rig.material('#77717b', colors.glow);
+    const hair = rig.material(colors.hair, colors.glow, undefined, 0, 'hair');
+    applyPaintedGradient(rig, hair, 'hair');
+    const streak = rig.material('#77717b', colors.glow, undefined, 0, 'hair');
     // Off-the-shoulder bodice, white front seam and spiked swan skirt with red lining.
     rig.part(polygon([[-0.075, d.torsoHeight * 0.86], [-0.055, d.torsoHeight * 0.18], [0.055, d.torsoHeight * 0.18], [0.075, d.torsoHeight * 0.86]]), ivory, rig.torsoPivot, { position: [0, 0, 0.29], outline: false });
     for (const y of [0.7, 0.79]) rig.part(new SphereGeometry(0.026, 8, 6), ivory, rig.torsoPivot, { position: [-0.16, d.torsoHeight * y, 0.3], scale: [1, 1, 0.4], outline: false });

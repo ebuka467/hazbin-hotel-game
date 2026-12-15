@@ -19,7 +19,7 @@ import {
 } from 'three';
 import { clone as cloneWithSkeleton } from 'three/addons/utils/SkeletonUtils.js';
 import { CharacterRig, type RigAnimationState } from '../entities/CharacterFactory';
-import { CelMaterial, OutlineMaterial, type CelMaterialOptions } from '../rendering/CelMaterial';
+import { CelMaterial, OutlineMaterial, type CelMaterialOptions, type CharacterSurface } from '../rendering/CelMaterial';
 
 /** Semantic clips consumed by Player; map these to your DCC clip names. */
 export type RigClipKey =
@@ -31,7 +31,7 @@ export type RigClipKey =
 export interface RigMaterialStyle extends Partial<CelMaterialOptions> {
   /** Set false for eyes, teeth, pupils, screens, and alpha-cutout facial cards. */
   outline?: boolean;
-  /** Pixel width at the current render resolution; recommended 1.5–2.5. */
+  /** Authored fine-contour weight; 2.0 is approximately 0.5 CSS px (recommended 1.5–2.5). */
   thickness?: number;
   /** White keeps ink; black removes it. Usually NoColorSpace/linear data. */
   inkMask?: Texture | null;
@@ -45,12 +45,16 @@ export interface RigAssetManifest {
   clips: Partial<Record<RigClipKey, string>>;
   /** Canonical socket name -> bone/empty name in the GLB/FBX. */
   sockets?: Record<string, string>;
-  /** Source material name -> cel treatment. */
+  /** Source material name -> satin surface treatment. */
   materials?: Record<string, RigMaterialStyle>;
   /** Optional hidden subtree enabled only during Full Demon. */
   demonNode?: string;
   /** Optional blend shape driven 0..1 during Full Demon. */
   demonMorph?: string;
+  /** Dimensional facial morphs driven by combat effort and procedural blinks. */
+  expressionMorphs?: { express?: string; blink?: string };
+  /** Legacy flat facial cards to hide when the GLB also contains sculpted facial geometry. */
+  hideFacialCards?: string[];
 }
 
 export interface LoadedRigAsset {
@@ -210,7 +214,20 @@ export class ExternalCharacterRig extends CharacterRig {
     return this.manifest.materials?.[material.name] ?? {};
   }
 
-  private convertMaterial(source: Material): CelMaterial {
+  private surfaceFor(source: Material, standard: { metalness?: number }): CharacterSurface {
+    const explicit = this.styleFor(source).surface;
+    if (explicit) return explicit;
+    const name = normalizedName(source.name);
+    if (/eye|iris|pupil|sclera|cornea/.test(name)) return 'eye';
+    if (/tooth|teeth|fang|grin/.test(name)) return 'teeth';
+    if (/screen|crt|led|monitor|display/.test(name)) return 'screen';
+    if (/hair|fur|brow|lash/.test(name)) return 'hair';
+    if (/skin|face|cheek|tongue|mouth_inner/.test(name)) return 'skin';
+    if ((standard.metalness ?? 0) > 0.5 || /metal|gold|steel|silver|brass|chrome|bezel/.test(name)) return 'metal';
+    return 'fabric';
+  }
+
+  private convertMaterial(source: Material, mesh: Mesh): CelMaterial {
     const cached = this.materialCache.get(source.uuid);
     if (cached) return cached;
     const standard = source as Material & {
@@ -219,8 +236,11 @@ export class ExternalCharacterRig extends CharacterRig {
       emissive?: { getHexString(): string };
       emissiveMap?: Texture | null;
       emissiveIntensity?: number;
+      metalness?: number;
+      roughness?: number;
     };
     const style = this.styleFor(source);
+    const surface = this.surfaceFor(source, standard);
     const material = new CelMaterial({
       color: style.color ?? `#${standard.color?.getHexString() ?? 'ffffff'}`,
       shadow: style.shadow,
@@ -229,9 +249,17 @@ export class ExternalCharacterRig extends CharacterRig {
       emissiveStrength: style.emissiveStrength ?? (standard.emissiveMap ? Math.max(1, standard.emissiveIntensity ?? 1) : standard.emissiveIntensity ?? 0),
       rimStrength: style.rimStrength,
       ambient: style.ambient,
+      surface,
+      specular: style.specular,
+      roughness: style.roughness ?? (surface === 'metal' ? MathUtils.clamp(standard.roughness ?? 0.42, 0.28, 0.62) : undefined),
+      subsurface: style.subsurface,
+      gradient: style.gradient,
       map: style.map !== undefined ? style.map : standard.map,
       emissiveMap: style.emissiveMap !== undefined ? style.emissiveMap : standard.emissiveMap,
     });
+    mesh.geometry.computeBoundingBox();
+    const bounds = mesh.geometry.boundingBox;
+    if (bounds && Number.isFinite(bounds.min.y) && bounds.max.y - bounds.min.y > 0.0001) material.uniforms.uGradientRange.value.set(bounds.min.y, bounds.max.y);
     this.materialCache.set(source.uuid, material);
     this.materials.push(material);
     this.ownedMaterials.add(material);
@@ -257,12 +285,28 @@ export class ExternalCharacterRig extends CharacterRig {
 
   private convertImportedMeshes(root: Object3D): void {
     const meshes: Mesh[] = [];
-    root.traverse((node) => { if (node instanceof Mesh && !node.userData.hazbinNoInkHull) meshes.push(node); });
+    const hiddenCards = new Set((this.manifest.hideFacialCards ?? []).map(normalizedName));
+    root.traverse((node) => {
+      if (hiddenCards.has(normalizedName(node.name)) || node.userData.hazbinFacialCard === true) { node.visible = false; return; }
+      if (node instanceof Mesh && !node.userData.hazbinNoInkHull) meshes.push(node);
+    });
     for (const mesh of meshes) {
       const sources = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-      const converted = sources.map((source) => this.convertMaterial(source));
+      const converted = sources.map((source) => this.convertMaterial(source, mesh));
       mesh.material = Array.isArray(mesh.material) ? converted : converted[0];
-      const noInk = mesh.userData.hazbinNoInk === true || sources.every((source) => source.userData.hazbinNoInk === true || this.styleFor(source).outline === false);
+      const dictionary = mesh.morphTargetDictionary;
+      if (dictionary && !this.expressionMeshes.includes(mesh)) {
+        const expressName = this.manifest.expressionMorphs?.express ?? 'Express';
+        const blinkName = this.manifest.expressionMorphs?.blink ?? 'Blink';
+        mesh.userData.expressMorphIndex = dictionary[expressName] ?? -1;
+        mesh.userData.blinkMorphIndex = dictionary[blinkName] ?? -1;
+        if (dictionary[expressName] !== undefined || dictionary[blinkName] !== undefined) this.expressionMeshes.push(mesh);
+      }
+      const noInk = mesh.userData.hazbinNoInk === true || sources.every((source) => {
+        const style = this.styleFor(source);
+        const glossyFacial = ['eye', 'teeth', 'screen'].includes(this.surfaceFor(source, source as Material & { metalness?: number }));
+        return source.userData.hazbinNoInk === true || style.outline === false || (style.outline === undefined && glossyFacial);
+      });
       if (noInk) continue;
       const hullMaterials = sources.map((source) => this.outlineFor(source));
       const hullMaterial = Array.isArray(mesh.material) ? hullMaterials : hullMaterials[0];
@@ -363,7 +407,7 @@ export class ExternalCharacterRig extends CharacterRig {
     this.currentClip = key;
   }
 
-  override animate(_time: number, dt: number, state: RigAnimationState): void {
+  override animate(time: number, dt: number, state: RigAnimationState): void {
     const requested = this.clipForState(state);
     const actionState = !['idle', 'run', 'sprint', 'fall', 'jump', 'demonIdle'].includes(requested);
     const playable = this.resolveClip(requested) ? requested : 'idle';
@@ -375,6 +419,7 @@ export class ExternalCharacterRig extends CharacterRig {
       this.currentAction.time = MathUtils.clamp(state.progress, 0, 1) * this.currentAction.getClip().duration;
     }
     this.mixer.update(dt);
+    this.updateExpressions(time, dt, state);
 
     // Preserve the responsive gameplay squash without fighting imported bone scale.
     this.visual.scale.set(1 + state.squash * 0.3, 1 - state.squash * 0.5, 1 + state.squash * 0.3);

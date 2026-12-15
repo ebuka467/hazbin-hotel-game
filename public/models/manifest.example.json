@@ -34,21 +34,32 @@
       "color": "#8f2038",
       "shadow": "#30132f",
       "rim": "#8dffab",
+      "surface": "fabric",
       "thickness": 2.1
     },
     "Alastor_Face": {
       "color": "#d9d1c5",
       "shadow": "#4b2346",
       "rim": "#ff9baf",
+      "surface": "skin",
       "thickness": 1.8
     },
     "Alastor_Eyes": {
+      "surface": "eye",
+      "emissive": "#ff3b24",
+      "emissiveStrength": 2.5,
       "outline": false
     },
     "Alastor_Teeth": {
+      "surface": "teeth",
       "outline": false
     }
   },
   "demonNode": "FX_FullDemon",
-  "demonMorph": "DemonGrin"
+  "demonMorph": "DemonGrin",
+  "expressionMorphs": {
+    "express": "Express",
+    "blink": "Blink"
+  },
+  "hideFacialCards": ["FaceCard_Normal", "FaceCard_Demon"]
 }

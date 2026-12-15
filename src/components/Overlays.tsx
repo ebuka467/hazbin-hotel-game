@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { ChevronRight, Home, Radio, RotateCcw, Skull, Sparkles } from 'lucide-react';
 import { getCharacter } from '../game/data/characters';
 import type { CustomCharacterConfig, DialogueMessage, ToastMessage } from '../game/types';
 import { CharacterPortrait, PentagramMark } from './CharacterPortrait';
 
-export function DialogueOverlay({ messages, custom, onClose }: { messages: DialogueMessage[]; custom: CustomCharacterConfig; onClose: () => void }) {
+export function DialogueOverlay({ messages, custom, onClose, onLineChange }: { messages: DialogueMessage[]; custom: CustomCharacterConfig; onClose: () => void; onLineChange?: (index: number) => void }) {
   const [index, setIndex] = useState(0);
   const [visibleText, setVisibleText] = useState('');
   const message = messages[Math.min(index, messages.length - 1)];
@@ -23,19 +23,23 @@ export function DialogueOverlay({ messages, custom, onClose }: { messages: Dialo
     return () => window.clearInterval(timer);
   }, [index, message.text]);
 
+  useEffect(() => { onLineChange?.(index); }, [index, messages, onLineChange]);
+
   const advance = useCallback(() => {
     if (!revealed) { setVisibleText(message.text); return; }
     if (index < messages.length - 1) setIndex(index + 1);
     else onClose();
   }, [revealed, message.text, index, messages.length, onClose]);
 
+  const advanceRef = useRef(advance);
+  useLayoutEffect(() => { advanceRef.current = advance; }, [advance]);
   useEffect(() => {
     const listener = (event: KeyboardEvent) => {
-      if ((event.code === 'Enter' || event.code === 'Space') && !event.repeat) { event.preventDefault(); advance(); }
+      if ((event.code === 'Enter' || event.code === 'Space') && !event.repeat) { event.preventDefault(); advanceRef.current(); }
     };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
-  }, [advance]);
+  }, []);
 
   return (
     <div className="dialogue-layer">

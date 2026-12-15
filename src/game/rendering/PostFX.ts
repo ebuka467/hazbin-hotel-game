@@ -1,5 +1,7 @@
 import {
+  DepthTexture,
   HalfFloatType,
+  UnsignedIntType,
   Vector2,
   WebGLRenderTarget,
   type PerspectiveCamera,
@@ -71,21 +73,104 @@ const CinemaGradeShader = {
   `,
 };
 
+
+const CinematicDOFShader = {
+  uniforms: {
+    tDiffuse: { value: null },
+    tDepth: { value: null },
+    uNear: { value: 0.1 },
+    uFar: { value: 900 },
+    uFocus: { value: 3 },
+    uFocusRange: { value: 0.5 },
+    uStrength: { value: 0 },
+    uMaxBlur: { value: 8 },
+    uResolution: { value: new Vector2(1920, 1080) },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+  `,
+  fragmentShader: /* glsl */ `
+    #include <packing>
+    uniform sampler2D tDiffuse;
+    uniform sampler2D tDepth;
+    uniform float uNear;
+    uniform float uFar;
+    uniform float uFocus;
+    uniform float uFocusRange;
+    uniform float uStrength;
+    uniform float uMaxBlur;
+    uniform vec2 uResolution;
+    varying vec2 vUv;
+
+    float viewDistance(vec2 uv) {
+      float depth = texture2D(tDepth, uv).x;
+      return -perspectiveDepthToViewZ(depth, uNear, uFar);
+    }
+    float circleOfConfusion(float distanceToCamera) {
+      float delta = distanceToCamera - uFocus;
+      float farBlur = smoothstep(uFocusRange, uFocusRange * 4.2, delta);
+      float nearBlur = smoothstep(uFocusRange * 0.55, uFocusRange * 2.8, -delta) * 0.68;
+      return max(farBlur, nearBlur) * uMaxBlur * uStrength;
+    }
+    void main() {
+      vec4 center = texture2D(tDiffuse, vUv);
+      float blur = circleOfConfusion(viewDistance(vUv));
+      if (blur < 0.35) { gl_FragColor = center; return; }
+      vec3 color = center.rgb;
+      float total = 1.0;
+      for (int i = 0; i < 12; i++) {
+        float fi = float(i) + 0.5;
+        float angle = fi * 2.399963;
+        float radius = sqrt(fi / 12.0) * blur;
+        vec2 offset = vec2(cos(angle) / uResolution.x, sin(angle) / uResolution.y) * radius;
+        vec2 sampleUv = clamp(vUv + offset, vec2(0.001), vec2(0.999));
+        float sampleBlur = circleOfConfusion(viewDistance(sampleUv));
+        float weight = mix(0.28, 1.0, smoothstep(0.0, max(blur, 0.001), sampleBlur));
+        color += texture2D(tDiffuse, sampleUv).rgb * weight;
+        total += weight;
+      }
+      gl_FragColor = vec4(color / total, center.a);
+    }
+  `,
+};
+
+class SceneDepthDOFPass extends ShaderPass {
+  override render(renderer: WebGLRenderer, writeBuffer: WebGLRenderTarget, readBuffer: WebGLRenderTarget, deltaTime: number, maskActive: boolean): void {
+    this.uniforms.tDepth.value = readBuffer.depthTexture;
+    super.render(renderer, writeBuffer, readBuffer, deltaTime, maskActive);
+  }
+}
+
 export class PostFX {
   readonly composer: EffectComposer;
   readonly bloom: UnrealBloomPass;
   private readonly grade: ShaderPass;
   private readonly fxaa: ShaderPass;
+  private readonly dof: SceneDepthDOFPass;
+  private cinema: boolean;
+  private focusTarget = 3;
+  private focusCurrent = 3;
+  private focusStrengthTarget = 0;
+  private focusStrength = 0;
+  private lastTime = 0;
 
   constructor(renderer: WebGLRenderer, scene: Scene, camera: PerspectiveCamera, cinema: boolean) {
     const size = renderer.getSize(new Vector2());
+    this.cinema = cinema;
     const target = new WebGLRenderTarget(size.x, size.y, {
       type: HalfFloatType,
       samples: cinema ? 4 : 0,
     });
+    target.depthTexture = new DepthTexture(size.x, size.y, UnsignedIntType);
     this.composer = new EffectComposer(renderer, target);
     this.composer.addPass(new RenderPass(scene, camera));
-    this.bloom = new UnrealBloomPass(size.clone(), 0.62, 0.45, 0.92);
+    this.dof = new SceneDepthDOFPass(CinematicDOFShader);
+    this.dof.enabled = false;
+    this.dof.uniforms.uNear.value = camera.near;
+    this.dof.uniforms.uFar.value = camera.far;
+    this.composer.addPass(this.dof);
+    this.bloom = new UnrealBloomPass(size.clone(), 0.44, 0.38, 1.12);
     this.composer.addPass(this.bloom);
     this.grade = new ShaderPass(CinemaGradeShader);
     this.composer.addPass(this.grade);
@@ -97,6 +182,8 @@ export class PostFX {
   }
 
   setQuality(cinema: boolean): void {
+    this.cinema = cinema;
+    if (!cinema) { this.focusStrength = 0; this.focusStrengthTarget = 0; this.dof.enabled = false; }
     const samples = cinema ? 4 : 0;
     for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
       if (target.samples !== samples) {
@@ -112,12 +199,33 @@ export class PostFX {
     this.composer.setSize(width, height);
     this.grade.uniforms.uResolution.value.set(width * pixelRatio, height * pixelRatio);
     this.fxaa.material.uniforms.resolution.value.set(1 / (width * pixelRatio), 1 / (height * pixelRatio));
+    this.dof.uniforms.uResolution.value.set(width * pixelRatio, height * pixelRatio);
+    this.dof.uniforms.uMaxBlur.value = this.cinema ? 8.5 * Math.min(pixelRatio, 1.4) : 0;
+  }
+
+  setCinematicFocus(distance: number, strength: number): void {
+    this.focusTarget = Math.max(0.2, distance);
+    this.focusStrengthTarget = Math.max(0, Math.min(1, strength));
   }
 
   render(time: number, staticAmount: number, damageAmount: number): void {
+    const dt = Math.min(0.05, Math.max(0.001, time - this.lastTime));
+    this.lastTime = time;
+    const focusBlend = 1 - Math.exp(-dt * 7);
+    this.focusCurrent += (this.focusTarget - this.focusCurrent) * focusBlend;
+    this.focusStrength += (this.focusStrengthTarget - this.focusStrength) * (1 - Math.exp(-dt * 5));
+    this.dof.enabled = this.cinema && (this.focusStrength > 0.008 || this.focusStrengthTarget > 0);
+    this.dof.uniforms.uFocus.value = this.focusCurrent;
+    this.dof.uniforms.uStrength.value = this.focusStrength;
+    this.dof.uniforms.uFocusRange.value = 0.38 + this.focusCurrent * 0.055;
     this.grade.uniforms.uTime.value = time;
     this.grade.uniforms.uStatic.value = staticAmount;
     this.grade.uniforms.uDamage.value = damageAmount;
-    this.composer.render();
+    this.composer.render(dt);
+  }
+
+  dispose(): void {
+    for (const pass of this.composer.passes) pass.dispose();
+    this.composer.dispose();
   }
 }
