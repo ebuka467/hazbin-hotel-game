@@ -1,0 +1,37 @@
+{
+  "name": "hazbin-ascension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A non-commercial Hazbin Hotel fan-made 3D action-RPG vertical slice.",
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "typecheck": "tsc -b --pretty false",
+    "verify": "npm run typecheck && node scripts/verify/run.mjs",
+    "verify:progression": "node scripts/verify/progression.mjs",
+    "verify:mechanics": "node scripts/verify/mechanics.mjs",
+    "verify:rig": "node scripts/verify/rig.mjs",
+    "verify:polish": "node scripts/verify/polish.mjs"
+  },
+  "dependencies": {
+    "@fontsource/barlow-condensed": "^5.2.5",
+    "@fontsource/bebas-neue": "^5.2.5",
+    "@fontsource/inter": "^5.2.5",
+    "lucide-react": "^0.468.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@sparticuz/chromium": "^158.0.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.180.0",
+    "@vitejs/plugin-react": "^5.0.0",
+    "playwright-core": "^1.66.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.1.0"
+  }
+}

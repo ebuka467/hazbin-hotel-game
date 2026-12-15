@@ -1,0 +1,968 @@
+import {
+  AdditiveBlending,
+  NormalBlending,
+  BoxGeometry,
+  CapsuleGeometry,
+  Color,
+  ConeGeometry,
+  CylinderGeometry,
+  DataTexture,
+  DoubleSide,
+  Group,
+  IcosahedronGeometry,
+  LinearFilter,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  PlaneGeometry,
+  RingGeometry,
+  RGBAFormat,
+  Shape,
+  ShapeGeometry,
+  SphereGeometry,
+  TorusGeometry,
+  TubeGeometry,
+  CatmullRomCurve3,
+  Vector3,
+  type BufferGeometry,
+  type Material,
+  type Texture,
+} from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { CelMaterial, OutlineMaterial } from '../rendering/CelMaterial';
+import type { CharacterDefinition, CustomCharacterConfig } from '../types';
+import { addIllustratedFace, addNPCFace, applyFabricPattern } from './CharacterFaces';
+import { addCharacterDetails, taperedTube, type CharacterDimensions } from './CharacterDetails';
+
+let contactTexture: DataTexture | null = null;
+function getContactTexture(): DataTexture {
+  if (contactTexture) return contactTexture;
+  const size = 64;
+  const data = new Uint8Array(size * size * 4);
+  for (let y = 0; y < size; y += 1) for (let x = 0; x < size; x += 1) {
+    const dx = (x + 0.5) / size * 2 - 1;
+    const dy = (y + 0.5) / size * 2 - 1;
+    const alpha = Math.max(0, 1 - Math.sqrt(dx * dx + dy * dy));
+    const index = (y * size + x) * 4;
+    data[index] = data[index + 1] = data[index + 2] = 255;
+    data[index + 3] = Math.round(alpha * alpha * 210);
+  }
+  contactTexture = new DataTexture(data, size, size, RGBAFormat);
+  contactTexture.minFilter = contactTexture.magFilter = LinearFilter;
+  contactTexture.needsUpdate = true;
+  return contactTexture;
+}
+
+interface SwayBinding {
+  node: Object3D;
+  axis: 'x' | 'y' | 'z';
+  base: number;
+  amount: number;
+  phase: number;
+}
+
+export interface RigAnimationState {
+  move: number;
+  grounded: boolean;
+  action: string;
+  progress: number;
+  comboStep: number;
+  demon: boolean;
+  traversal: boolean;
+  squash: number;
+}
+
+interface PartOptions {
+  position?: [number, number, number];
+  scale?: [number, number, number];
+  rotation?: [number, number, number];
+  outline?: boolean;
+  ink?: number;
+}
+
+export class CharacterRig {
+  readonly root = new Group();
+  readonly visual = new Group();
+  readonly hips = new Group();
+  readonly torsoPivot = new Group();
+  readonly headPivot = new Group();
+  readonly leftArm = new Group();
+  readonly rightArm = new Group();
+  readonly extraArms: Group[] = [];
+  readonly leftLeg = new Group();
+  readonly rightLeg = new Group();
+  readonly weapon = new Group();
+  readonly demonGroup = new Group();
+  readonly materials: CelMaterial[] = [];
+  readonly outlines: Mesh[] = [];
+  readonly ownedMaterials = new Set<Material>();
+  readonly ownedTextures = new Set<Texture>();
+  readonly ownedGeometries = new Set<BufferGeometry>();
+  readonly height: number;
+  antlers: Group | null = null;
+  normalWings: Group | null = null;
+  readonly demonOverlays: Object3D[] = [];
+  private readonly swayBindings: SwayBinding[] = [];
+  private readonly scrollingTextures: { texture: Texture; speed: number }[] = [];
+  private readonly proceduralMaterialCache = new Map<string, CelMaterial>();
+  private readonly proceduralGlowCache = new Map<string, MeshBasicMaterial>();
+  private readonly contactShadow: Mesh;
+  private readonly contactMaterial: MeshBasicMaterial;
+
+  constructor(height = 3.15) {
+    this.height = height;
+    this.root.add(this.visual);
+    this.visual.add(this.hips, this.demonGroup);
+    this.hips.add(this.torsoPivot, this.leftLeg, this.rightLeg);
+    this.torsoPivot.add(this.headPivot, this.leftArm, this.rightArm);
+    this.demonGroup.visible = false;
+    this.contactMaterial = new MeshBasicMaterial({
+      map: getContactTexture(), color: '#100811', transparent: true, opacity: 0.72,
+      depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1,
+    });
+    const shadowGeometry = new PlaneGeometry(1.35, 0.85);
+    this.contactShadow = new Mesh(shadowGeometry, this.contactMaterial);
+    this.contactShadow.rotation.x = -Math.PI / 2;
+    this.contactShadow.position.y = 0.025;
+    this.contactShadow.renderOrder = 1;
+    this.root.add(this.contactShadow);
+    this.ownedGeometries.add(shadowGeometry);
+    this.ownedMaterials.add(this.contactMaterial);
+  }
+
+  registerTextureScroll(texture: Texture, speed: number): void {
+    this.scrollingTextures.push({ texture, speed });
+  }
+
+  registerSway(node: Object3D, axis: 'x' | 'y' | 'z' = 'z', amount = 0.08, phase = 0): void {
+    this.swayBindings.push({ node, axis, base: node.rotation[axis], amount, phase });
+  }
+
+  material(color: string, rim?: string, emissive?: string, emissiveStrength = 0): CelMaterial {
+    const key = `${color}|${rim ?? '#ff9cae'}|${emissive ?? ''}|${emissiveStrength}`;
+    const cached = this.proceduralMaterialCache.get(key);
+    if (cached) return cached;
+    const material = new CelMaterial({ color, rim: rim ?? '#ff9cae', emissive, emissiveStrength });
+    this.proceduralMaterialCache.set(key, material);
+    this.materials.push(material);
+    this.ownedMaterials.add(material);
+    return material;
+  }
+
+  glow(color: string, intensity = 1.5, opacity = 1): MeshBasicMaterial {
+    const key = `${color}|${intensity}|${opacity}`;
+    const cached = this.proceduralGlowCache.get(key);
+    if (cached) return cached;
+    const material = new MeshBasicMaterial({
+      color: new Color(color).multiplyScalar(intensity), transparent: opacity < 1, opacity,
+      blending: opacity < 1 ? AdditiveBlending : NormalBlending, depthWrite: opacity >= 1, side: DoubleSide,
+    });
+    material.toneMapped = false;
+    this.proceduralGlowCache.set(key, material);
+    this.ownedMaterials.add(material);
+    return material;
+  }
+
+  part(
+    geometry: BufferGeometry,
+    material: Material,
+    parent: Object3D,
+    options: PartOptions = {},
+  ): Mesh {
+    this.ownedGeometries.add(geometry);
+    const mesh = new Mesh(geometry, material);
+    if (options.position) mesh.position.set(...options.position);
+    if (options.scale) mesh.scale.set(...options.scale);
+    if (options.rotation) mesh.rotation.set(...options.rotation);
+    mesh.userData.ownedByRig = true;
+    parent.add(mesh);
+    if (options.outline !== false) {
+      const ink = new OutlineMaterial(options.ink ?? 2);
+      this.ownedMaterials.add(ink);
+      const hull = new Mesh(geometry, ink);
+      hull.name = 'ink-hull';
+      hull.renderOrder = -1;
+      mesh.add(hull);
+      this.outlines.push(hull);
+    }
+    return mesh;
+  }
+
+  segment(parent: Object3D, from: Vector3, to: Vector3, radius: number, material: Material, outline = true): void {
+    const direction = to.clone().sub(from);
+    const mesh = this.part(new CylinderGeometry(radius * 0.72, radius, direction.length(), 6), material, parent, { outline });
+    mesh.position.copy(from).add(to).multiplyScalar(0.5);
+    mesh.quaternion.setFromUnitVectors(new Vector3(0, 1, 0), direction.normalize());
+  }
+
+  setOutlines(enabled: boolean): void {
+    this.outlines.forEach((outline) => { outline.visible = enabled; });
+  }
+
+  /** World-space weapon trail emitter; external rigs may override with SOCKET_Trail. */
+  getTrailOrigin(target: Vector3): Vector3 {
+    return this.weapon.getWorldPosition(target);
+  }
+
+  setFlash(value: number): void {
+    this.materials.forEach((material) => material.setFlash(value));
+  }
+
+  setDemon(active: boolean): void {
+    this.demonGroup.visible = active;
+    this.materials.forEach((material) => material.setDemon(active ? 1 : 0));
+    this.demonOverlays.forEach((overlay) => { overlay.visible = active; });
+    if (this.antlers) { const base = this.antlers.userData.baseScale ?? 0.7; this.antlers.scale.setScalar(base * (active ? 2.5 : 1)); }
+    if (this.normalWings) { const base = this.normalWings.userData.baseScale ?? 1; this.normalWings.scale.setScalar(base * (active ? 1.65 : 1)); }
+  }
+
+  animate(time: number, dt: number, state: RigAnimationState): void {
+    const smoothing = 1 - Math.exp(-dt * 20);
+    const walk = time * (8.5 + state.move * 4.5);
+    const stride = Math.sin(walk) * 0.68 * state.move;
+    const moving = state.grounded ? state.move : 0;
+    const idle = Math.sin(time * 2.2) * 0.018;
+
+    let torsoY = Math.sin(walk * 0.5) * 0.035 * moving;
+    let torsoX = state.traversal ? 0.22 : 0;
+    let leftArmX = stride;
+    let rightArmX = -stride;
+    let leftArmZ = 0.08;
+    let rightArmZ = -0.08;
+    let headY = Math.sin(time * 1.35) * 0.055;
+    let squash = state.squash;
+
+    if (!state.grounded) {
+      leftArmX = -0.35;
+      rightArmX = -0.35;
+      leftArmZ = 0.35;
+      rightArmZ = -0.35;
+    }
+
+    const p = Math.min(1, Math.max(0, state.progress));
+    const snap = Math.sin(p * Math.PI);
+    if (state.action.startsWith('light')) {
+      const alternate = state.comboStep % 2 === 0 ? 1 : -1;
+      if (alternate > 0) {
+        rightArmX = -1.85 * snap;
+        rightArmZ = -0.65 * snap;
+        leftArmX = 0.45 * snap;
+      } else {
+        leftArmX = -1.75 * snap;
+        leftArmZ = 0.7 * snap;
+        rightArmX = -0.5 * snap;
+      }
+      torsoY = (p - 0.45) * 1.15 * alternate;
+      headY = -torsoY * 0.4;
+      squash += state.comboStep === 3 ? snap * 0.08 : 0;
+    } else if (state.action === 'heavy') {
+      const windup = p < 0.38 ? p / 0.38 : 1 - (p - 0.38) / 0.62;
+      rightArmX = -2.5 * Math.max(0, windup);
+      rightArmZ = -0.35;
+      leftArmX = -1.7 * Math.max(0, windup);
+      torsoY = -0.5 * windup;
+      squash += snap * 0.14;
+    } else if (state.action === 'skill' || state.action === 'ultimate') {
+      leftArmX = -1.45 * snap;
+      rightArmX = -1.65 * snap;
+      leftArmZ = 0.35;
+      rightArmZ = -0.35;
+      torsoX = -0.12 * snap;
+      squash += snap * 0.07;
+    } else if (state.action === 'defense') {
+      leftArmX = -1.1;
+      rightArmX = -1.1;
+      leftArmZ = -0.55;
+      rightArmZ = 0.55;
+      torsoX = -0.08;
+    } else if (state.action === 'hurt') {
+      torsoX = -0.3 * snap;
+      headY = 0.25 * snap;
+    } else if (state.action === 'dead') {
+      this.visual.rotation.z += (1.42 - this.visual.rotation.z) * Math.min(1, dt * 5);
+      this.visual.position.y += (-0.2 - this.visual.position.y) * Math.min(1, dt * 4);
+    }
+
+    if (state.action !== 'dead') {
+      this.visual.rotation.z += (0 - this.visual.rotation.z) * smoothing;
+      this.visual.position.y += (0 - this.visual.position.y) * smoothing;
+    }
+
+    this.leftArm.rotation.x += (leftArmX - this.leftArm.rotation.x) * smoothing;
+    this.rightArm.rotation.x += (rightArmX - this.rightArm.rotation.x) * smoothing;
+    this.leftArm.rotation.z += (leftArmZ - this.leftArm.rotation.z) * smoothing;
+    this.rightArm.rotation.z += (rightArmZ - this.rightArm.rotation.z) * smoothing;
+    this.leftLeg.rotation.x += (-stride - this.leftLeg.rotation.x) * smoothing;
+    this.rightLeg.rotation.x += (stride - this.rightLeg.rotation.x) * smoothing;
+    if (!state.grounded) {
+      this.leftLeg.rotation.x += (-0.35 - this.leftLeg.rotation.x) * smoothing;
+      this.rightLeg.rotation.x += (0.5 - this.rightLeg.rotation.x) * smoothing;
+    }
+    this.extraArms.forEach((arm, index) => {
+      const target = state.action.startsWith('light') ? -1.4 * snap : -stride * (index ? -1 : 1) * 0.7;
+      arm.rotation.x += (target - arm.rotation.x) * smoothing;
+    });
+    this.torsoPivot.rotation.y += (torsoY - this.torsoPivot.rotation.y) * smoothing;
+    this.torsoPivot.rotation.x += (torsoX - this.torsoPivot.rotation.x) * smoothing;
+    this.headPivot.rotation.y += (headY - this.headPivot.rotation.y) * smoothing;
+    this.hips.position.y = this.hips.userData.baseY + Math.abs(Math.sin(walk)) * 0.055 * moving + idle;
+    this.visual.scale.set(1 - squash * 0.38, 1 + squash, 1 - squash * 0.38);
+    for (const entry of this.scrollingTextures) entry.texture.offset.y = (time * entry.speed) % 1;
+    for (const binding of this.swayBindings) {
+      const gust = state.traversal ? 1.9 : 1;
+      binding.node.rotation[binding.axis] = binding.base + Math.sin(time * (2.4 + moving * 5) * gust + binding.phase) * binding.amount * (0.35 + moving * 0.65) * gust;
+    }
+    if (this.normalWings) {
+      const flap = Math.sin(time * (state.traversal ? 13 : 2.6)) * (state.traversal ? 0.22 : 0.045 + moving * 0.06);
+      this.normalWings.rotation.x += (flap - this.normalWings.rotation.x) * smoothing;
+    }
+    const altitude = Math.max(0, this.root.position.y);
+    this.contactShadow.position.y = (-altitude + 0.025) / Math.max(0.01, this.root.scale.y);
+    const shadowScale = 1 / (1 + altitude * 0.32);
+    this.contactShadow.scale.setScalar(shadowScale);
+    this.contactMaterial.opacity = 0.72 * Math.max(0.16, 1 - altitude * 0.2);
+    if (state.demon) {
+      this.demonGroup.children.forEach((child, index) => {
+        if (child.userData.spin) child.rotation.z = time * child.userData.spin;
+        if (child.userData.float) {
+          const angle = time * 0.8 + index * (Math.PI * 2 / 8);
+          child.position.x = Math.cos(angle) * 0.85;
+          child.position.z = Math.sin(angle) * 0.85;
+          child.position.y = child.userData.baseY + Math.sin(time * 3 + index) * 0.12;
+        }
+      });
+    }
+  }
+
+  /** Bake same-pivot decorative pieces into batches; articulated groups stay independent. */
+  batchStaticMeshes(): void {
+    const groups: Group[] = [];
+    this.root.traverse((object) => { if (object instanceof Group && !object.userData.float) groups.push(object); });
+    for (const parent of groups) {
+      const buckets = new Map<string, Mesh[]>();
+      for (const child of [...parent.children]) {
+        if (!(child instanceof Mesh) || !child.userData.ownedByRig || child.userData.float || child.userData.spin) continue;
+        if (Array.isArray(child.material) || child.material.transparent || child.children.some((node) => node.name !== 'ink-hull')) continue;
+        const hull = child.children.find((node) => node.name === 'ink-hull') as Mesh | undefined;
+        const thickness = hull ? (hull.material as OutlineMaterial).uniforms.uThickness.value as number : 0;
+        const key = `${child.material.uuid}|${thickness}|${child.renderOrder}`;
+        const bucket = buckets.get(key) ?? []; bucket.push(child); buckets.set(key, bucket);
+      }
+      for (const meshes of buckets.values()) {
+        if (meshes.length < 2) continue;
+        const baseParts: BufferGeometry[] = []; const inkParts: BufferGeometry[] = [];
+        let thickness = 0;
+        for (const mesh of meshes) {
+          mesh.updateMatrix();
+          const transformed = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+          transformed.applyMatrix4(mesh.matrix);
+          // Standard procedural primitives all carry exactly position/normal/uv.
+          for (const attribute of Object.keys(transformed.attributes)) if (!['position', 'normal', 'uv'].includes(attribute)) transformed.deleteAttribute(attribute);
+          baseParts.push(transformed);
+          const hull = mesh.children.find((node) => node.name === 'ink-hull') as Mesh | undefined;
+          if (hull) {
+            thickness = (hull.material as OutlineMaterial).uniforms.uThickness.value as number;
+            inkParts.push(transformed.clone());
+          }
+        }
+        const geometry = mergeGeometries(baseParts, false);
+        const inkGeometry = inkParts.length ? mergeGeometries(inkParts, false) : null;
+        baseParts.forEach((part) => part.dispose()); inkParts.forEach((part) => part.dispose());
+        if (!geometry || (inkParts.length > 0 && !inkGeometry)) { geometry?.dispose(); inkGeometry?.dispose(); continue; }
+        const merged = new Mesh(geometry, meshes[0].material);
+        merged.userData.ownedByRig = true; merged.renderOrder = meshes[0].renderOrder;
+        this.ownedGeometries.add(geometry);
+        for (const mesh of meshes) {
+          const hull = mesh.children.find((node) => node.name === 'ink-hull') as Mesh | undefined;
+          if (hull) {
+            const index = this.outlines.indexOf(hull); if (index >= 0) this.outlines.splice(index, 1);
+            this.ownedMaterials.delete(hull.material as Material); (hull.material as Material).dispose();
+          }
+          mesh.removeFromParent();
+        }
+        if (inkGeometry) {
+          const ink = new OutlineMaterial(thickness); this.ownedMaterials.add(ink);
+          const hull = new Mesh(inkGeometry, ink); hull.name = 'ink-hull'; hull.renderOrder = -1;
+          merged.add(hull); this.outlines.push(hull); this.ownedGeometries.add(inkGeometry);
+        }
+        parent.add(merged);
+      }
+    }
+  }
+
+  dispose(): void {
+    this.root.removeFromParent();
+    this.ownedGeometries.forEach((geometry) => geometry.dispose());
+    this.ownedMaterials.forEach((material) => material.dispose());
+    this.ownedTextures.forEach((texture) => texture.dispose());
+  }
+}
+
+function heartGeometry(size = 1): ShapeGeometry {
+  const shape = new Shape();
+  shape.moveTo(0, -0.42 * size);
+  shape.bezierCurveTo(-0.12 * size, -0.26 * size, -0.55 * size, 0.04 * size, -0.42 * size, 0.34 * size);
+  shape.bezierCurveTo(-0.3 * size, 0.58 * size, -0.02 * size, 0.5 * size, 0, 0.28 * size);
+  shape.bezierCurveTo(0.02 * size, 0.5 * size, 0.3 * size, 0.58 * size, 0.42 * size, 0.34 * size);
+  shape.bezierCurveTo(0.55 * size, 0.04 * size, 0.12 * size, -0.26 * size, 0, -0.42 * size);
+  return new ShapeGeometry(shape, 8);
+}
+
+function wingGeometry(kind: 'bat' | 'feathered' | 'moth', side: number): ShapeGeometry {
+  const s = side;
+  const shape = new Shape();
+  shape.moveTo(0, 0);
+  if (kind === 'moth') {
+    shape.bezierCurveTo(0.4 * s, 0.8, 1.4 * s, 1.25, 1.45 * s, 0.45);
+    shape.bezierCurveTo(1.5 * s, -0.1, 0.75 * s, -0.45, 0.1 * s, -0.3);
+  } else if (kind === 'feathered') {
+    shape.lineTo(0.55 * s, 0.85);
+    shape.lineTo(0.72 * s, 0.45);
+    shape.lineTo(1.05 * s, 0.68);
+    shape.lineTo(1.03 * s, 0.22);
+    shape.lineTo(1.42 * s, 0.32);
+    shape.lineTo(1.12 * s, -0.42);
+    shape.lineTo(0.35 * s, -0.2);
+  } else {
+    shape.lineTo(0.58 * s, 1.0);
+    shape.lineTo(0.72 * s, 0.32);
+    shape.lineTo(1.35 * s, 0.62);
+    shape.lineTo(1.08 * s, 0.02);
+    shape.lineTo(1.42 * s, -0.22);
+    shape.lineTo(0.72 * s, -0.34);
+  }
+  shape.lineTo(0, 0);
+  return new ShapeGeometry(shape, 6);
+}
+
+function addFace(
+  rig: CharacterRig,
+  definition: CharacterDefinition,
+  headRadius: number,
+  headScale: [number, number, number],
+  custom?: CustomCharacterConfig,
+): void {
+  addIllustratedFace(rig, definition, headRadius, headScale, custom);
+  const { id } = definition;
+  const frontZ = headRadius * 0.81;
+  if (id === 'alastor') {
+    const dark = rig.material('#281520', '#ff9a9a');
+    rig.part(new TorusGeometry(0.092, 0.011, 8, 28), rig.material('#d9a65e', '#fff0b0'), rig.headPivot, {
+      position: [headRadius * 0.38, 0.055, frontZ + 0.07], rotation: [0, -0.08, 0], outline: false,
+    });
+    const chain = new CatmullRomCurve3([
+      new Vector3(0.24, 0.01, frontZ + 0.06), new Vector3(0.31, -0.16, frontZ + 0.02), new Vector3(0.25, -0.31, frontZ - 0.04),
+    ]);
+    rig.part(new TubeGeometry(chain, 12, 0.007, 5, false), dark, rig.headPivot, { outline: false });
+  }
+  if (id === 'valentino') {
+    const glass = rig.glow('#ee466e', 1.15, 0.58);
+    const rim = rig.material('#e6ad5c', '#ffd6a0');
+    for (const side of [-1, 1]) {
+      rig.part(heartGeometry(0.34), rim, rig.headPivot, {
+        position: [side * 0.145, 0.07, frontZ + 0.066], rotation: [0, side * -0.08, 0], outline: false,
+      });
+      rig.part(heartGeometry(0.275), glass, rig.headPivot, {
+        position: [side * 0.145, 0.072, frontZ + 0.074], rotation: [0, side * -0.08, 0], outline: false,
+      });
+    }
+    rig.part(new BoxGeometry(0.08, 0.018, 0.018), rim, rig.headPivot, { position: [0, 0.08, frontZ + 0.075], outline: false });
+  }
+}
+
+function addAntlers(rig: CharacterRig, parent: Group, material: Material, y: number, scale = 1): Group {
+  const antlers = new Group();
+  antlers.position.y = y;
+  antlers.scale.setScalar(scale);
+  antlers.userData.baseScale = scale;
+  parent.add(antlers);
+  for (const side of [-1, 1]) {
+    const p0 = new Vector3(side * 0.2, 0, 0);
+    const p1 = new Vector3(side * 0.33, 0.42, -0.02);
+    const p2 = new Vector3(side * 0.48, 0.73, -0.06);
+    rig.segment(antlers, p0, p1, 0.052, material);
+    rig.segment(antlers, p1, p2, 0.04, material);
+    rig.segment(antlers, p1, new Vector3(side * 0.62, 0.48, -0.03), 0.033, material);
+    rig.segment(antlers, p2, new Vector3(side * 0.42, 0.94, -0.04), 0.026, material);
+    rig.segment(antlers, new Vector3(side * 0.41, 0.6, -0.04), new Vector3(side * 0.68, 0.76, -0.03), 0.025, material);
+  }
+  return antlers;
+}
+
+function addWings(rig: CharacterRig, parent: Group, kind: 'bat' | 'feathered' | 'moth', color: string, y: number, scale = 1, glow = false, detailed = true): Group {
+  const wings = new Group();
+  wings.position.set(0, y, -0.24);
+  wings.scale.setScalar(scale);
+  wings.userData.baseScale = scale;
+  parent.add(wings);
+  const material = glow ? rig.glow(color, 1.35, 0.68) : rig.material(color, '#ff809c');
+  const detailMaterial = glow ? rig.glow('#fff0cf', 1.15, 0.52) : rig.material(new Color(color).multiplyScalar(0.62).getStyle(), color);
+  for (const side of [-1, 1]) {
+    const wing = new Group();
+    wing.rotation.set(0.08, side * -0.18, side * 0.1);
+    wings.add(wing);
+    rig.part(wingGeometry(kind, side), material, wing, { outline: !glow, ink: 1.8 });
+    if (!detailed) continue;
+    if (kind === 'moth') {
+      rig.part(wingGeometry('moth', side), detailMaterial, wing, { position: [side * 0.1, -0.28, -0.015], scale: [0.66, 0.58, 1], outline: !glow, ink: 1.3 });
+      rig.part(new TorusGeometry(0.18, 0.035, 6, 24), detailMaterial, wing, { position: [side * 0.83, 0.38, 0.025], scale: [1, 1.25, 1], outline: false });
+      rig.part(new SphereGeometry(0.09, 10, 8), glow ? material : rig.glow('#ffbadf', 0.8), wing, { position: [side * 0.83, 0.38, 0.03], scale: [1, 1.3, 0.15], outline: false });
+    } else if (kind === 'feathered') {
+      for (let i = 0; i < 5; i += 1) {
+        rig.part(new CapsuleGeometry(0.065, 0.55 + i * 0.045, 3, 6), detailMaterial, wing, {
+          position: [side * (0.33 + i * 0.19), 0.12 + Math.sin(i * 0.7) * 0.16, 0.022],
+          rotation: [0, 0, side * (-0.28 - i * 0.1)], scale: [1, 1, 0.22], outline: false,
+        });
+      }
+    } else {
+      for (const [tx, ty] of [[0.58, 0.92], [1.28, 0.56], [1.32, -0.18]]) {
+        rig.segment(wing, new Vector3(0.06, 0, 0.018), new Vector3(side * tx, ty, 0.018), 0.018, detailMaterial, false);
+      }
+    }
+  }
+  return wings;
+}
+
+function addTail(rig: CharacterRig, parent: Group, color: string, serpent = false): void {
+  const curve = new CatmullRomCurve3([
+    new Vector3(0, 0.15, -0.18),
+    new Vector3(0.18, -0.05, -0.6),
+    new Vector3(serpent ? 0.8 : 0.5, -0.35, -0.9),
+    new Vector3(serpent ? 1.1 : 0.72, serpent ? -0.5 : 0.05, -1.2),
+  ]);
+  const material = rig.material(color);
+  rig.part(new TubeGeometry(curve, 16, serpent ? 0.12 : 0.045, 7, false), material, parent, { ink: 1.6 });
+  if (!serpent) {
+    rig.part(heartGeometry(0.28), material, parent, {
+      position: [0.72, 0.05, -1.2], rotation: [0, 0, -0.5], ink: 1.5,
+    });
+  }
+}
+
+function addHat(rig: CharacterRig, color: string, bandColor: string, y: number, wide = false): Group {
+  const hat = new Group();
+  hat.position.set(0, y, -0.02);
+  hat.rotation.z = -0.08;
+  rig.headPivot.add(hat);
+  const felt = rig.material(color, '#cc718a');
+  rig.part(new CylinderGeometry(wide ? 0.73 : 0.5, wide ? 0.76 : 0.52, 0.055, 20), felt, hat, { ink: 1.8 });
+  rig.part(new CylinderGeometry(wide ? 0.34 : 0.34, wide ? 0.42 : 0.39, wide ? 0.26 : 0.57, 14), felt, hat, {
+    position: [0, wide ? 0.15 : 0.3, 0], ink: 1.8,
+  });
+  rig.part(new CylinderGeometry(wide ? 0.425 : 0.395, wide ? 0.43 : 0.4, 0.09, 14), rig.material(bandColor), hat, {
+    position: [0, wide ? 0.07 : 0.1, 0], outline: false,
+  });
+  return hat;
+}
+
+function addWeapon(rig: CharacterRig, id: CharacterDefinition['id'], colors: CharacterDefinition['colors']): void {
+  rig.weapon.position.set(0, -0.82, 0.13);
+  rig.rightArm.add(rig.weapon);
+  const metal = rig.material('#2a1b28', '#ff9aaf');
+  const gold = rig.material('#d8aa5d', '#ffe4a1', '#7a4210', 0.1);
+  const glow = rig.glow(colors.glow, 1.4);
+  if (id === 'alastor') {
+    rig.part(new CylinderGeometry(0.026, 0.032, 1.75, 8), metal, rig.weapon, { position: [0, -0.48, 0], ink: 1.5 });
+    rig.part(new CapsuleGeometry(0.105, 0.16, 4, 8), rig.material('#bd3344', '#ff8794'), rig.weapon, { position: [0, 0.47, 0], ink: 1.5 });
+    for (let y = 0.37; y < 0.58; y += 0.055) {
+      rig.part(new TorusGeometry(0.105, 0.008, 4, 12), gold, rig.weapon, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+    }
+  } else if (id === 'charlie') {
+    rig.part(new CylinderGeometry(0.025, 0.03, 1.8, 8), gold, rig.weapon, { position: [0, -0.45, 0], ink: 1.4 });
+    for (const x of [-0.14, 0, 0.14]) {
+      rig.part(new ConeGeometry(0.048, x === 0 ? 0.38 : 0.29, 6), glow, rig.weapon, { position: [x, x === 0 ? 0.58 : 0.52, 0], outline: false });
+    }
+    rig.part(new BoxGeometry(0.32, 0.045, 0.045), gold, rig.weapon, { position: [0, 0.38, 0], outline: false });
+  } else if (id === 'lucifer') {
+    rig.part(new CylinderGeometry(0.027, 0.032, 1.65, 8), rig.material('#f4eee0', '#ffd76a'), rig.weapon, { position: [0, -0.48, 0], ink: 1.5 });
+    rig.part(new SphereGeometry(0.14, 12, 8), rig.material('#c72f3f', '#ffd76a'), rig.weapon, { position: [0, 0.4, 0], ink: 1.5 });
+    rig.part(new TorusGeometry(0.11, 0.022, 5, 12, Math.PI * 1.4), gold, rig.weapon, { position: [0.04, 0.52, 0], rotation: [0, 0, 0.5], outline: false });
+  } else if (id === 'vaggie') {
+    rig.part(new CylinderGeometry(0.025, 0.028, 2.05, 8), metal, rig.weapon, { position: [0, -0.38, 0], ink: 1.4 });
+    rig.part(new ConeGeometry(0.09, 0.42, 4), rig.glow('#fff0d5', 1.55), rig.weapon, { position: [0, 0.82, 0], outline: false });
+  } else if (id === 'rosie') {
+    rig.part(new CylinderGeometry(0.022, 0.025, 1.65, 8), gold, rig.weapon, { position: [0, -0.42, 0], outline: false });
+    rig.part(new ConeGeometry(0.42, 0.25, 14, 1, true), rig.material(colors.primary), rig.weapon, {
+      position: [0, 0.5, 0], rotation: [0, 0, Math.PI], ink: 1.5,
+    });
+    rig.part(new ConeGeometry(0.035, 0.2, 6), glow, rig.weapon, { position: [0, -1.32, 0], rotation: [0, 0, Math.PI], outline: false });
+  } else if (id === 'angel') {
+    for (const arm of [rig.rightArm, rig.leftArm, ...rig.extraArms.slice(0, 2)]) {
+      rig.part(new BoxGeometry(0.12, 0.16, 0.42), metal, arm, { position: [0, -0.88, 0.2], ink: 1.3 });
+      rig.part(new CylinderGeometry(0.035, 0.035, 0.32, 6), gold, arm, { position: [0, -0.85, 0.48], rotation: [Math.PI / 2, 0, 0], outline: false });
+    }
+  } else if (id === 'husk') {
+    for (let i = -1; i <= 1; i += 1) {
+      rig.part(new BoxGeometry(0.18, 0.27, 0.012), rig.material('#f2e6d2'), rig.weapon, {
+        position: [i * 0.08, 0.05, 0], rotation: [0, 0, i * -0.25], outline: false,
+      });
+      rig.part(heartGeometry(0.08), rig.glow(i === 0 ? '#231520' : '#c73c49', 1), rig.weapon, {
+        position: [i * 0.08, 0.05, 0.01], outline: false,
+      });
+    }
+  } else if (id === 'pentious') {
+    rig.part(new CylinderGeometry(0.14, 0.19, 0.7, 10), metal, rig.weapon, { position: [0, 0, 0.22], rotation: [Math.PI / 2, 0, 0], ink: 1.5 });
+    rig.part(new TorusGeometry(0.17, 0.035, 6, 12), glow, rig.weapon, { position: [0, 0, 0.58], outline: false });
+  } else if (id === 'velvette') {
+    rig.part(new BoxGeometry(0.2, 0.34, 0.045), metal, rig.weapon, { position: [0, 0.03, 0], ink: 1.2 });
+    rig.part(new PlaneGeometry(0.16, 0.27), glow, rig.weapon, { position: [0, 0.03, 0.026], outline: false });
+  } else if (id === 'valentino') {
+    rig.part(new BoxGeometry(0.14, 0.2, 0.42), gold, rig.weapon, { position: [0, 0, 0.16], ink: 1.3 });
+    rig.part(new CylinderGeometry(0.045, 0.045, 0.3, 8), glow, rig.weapon, { position: [0, 0.03, 0.46], rotation: [Math.PI / 2, 0, 0], outline: false });
+  } else if (id === 'vox') {
+    const curve = new CatmullRomCurve3([new Vector3(0, 0, 0), new Vector3(0.12, -0.2, 0.4), new Vector3(-0.08, -0.1, 0.95)]);
+    rig.part(new TubeGeometry(curve, 10, 0.028, 6, false), glow, rig.weapon, { outline: false });
+  } else {
+    rig.part(new CylinderGeometry(0.035, 0.045, 1.6, 8), metal, rig.weapon, { position: [0, -0.4, 0], ink: 1.4 });
+    rig.part(new IcosahedronGeometry(0.16, 0), glow, rig.weapon, { position: [0, 0.46, 0], outline: false });
+  }
+}
+
+export type CharacterRigResolver = (
+  definition: CharacterDefinition,
+  custom?: CustomCharacterConfig,
+) => CharacterRig | null;
+
+let externalRigResolver: CharacterRigResolver | null = null;
+
+/**
+ * Install a preloaded GLB/FBX resolver before constructing Game. Return null to
+ * fall back to the zero-dependency procedural rig for any character or module.
+ */
+export function setCharacterRigResolver(resolver: CharacterRigResolver | null): void {
+  externalRigResolver = resolver;
+}
+
+export function createCharacterRig(definition: CharacterDefinition, custom?: CustomCharacterConfig): CharacterRig {
+  return externalRigResolver?.(definition, custom) ?? createProceduralCharacterRig(definition, custom);
+}
+
+function createProceduralCharacterRig(definition: CharacterDefinition, custom?: CustomCharacterConfig): CharacterRig {
+  const { id, colors } = definition;
+  const tall = ['alastor', 'angel', 'valentino', 'pentious', 'vox'].includes(id);
+  const petite = id === 'velvette';
+  const legLength = tall ? 1.3 : petite ? 0.98 : 1.1;
+  const torsoHeight = tall ? 1.18 : 1.05;
+  const hipsY = legLength + 0.17;
+  const headY = torsoHeight + 0.53;
+  const rig = new CharacterRig(hipsY + headY + 0.48);
+  rig.hips.position.y = hipsY;
+  rig.hips.userData.baseY = hipsY;
+
+  const primary = rig.material(colors.primary, colors.glow);
+  applyFabricPattern(rig, primary, id);
+  const secondary = rig.material(colors.secondary, '#bd5a83');
+  const skin = rig.material(colors.skin, '#ffc2c5');
+  const hair = rig.material(colors.hair, colors.glow);
+  const accent = rig.material(colors.accent, colors.glow, colors.glow, id === 'vox' ? 0.18 : 0.025);
+
+  // Sharp-shouldered suit block and tapered waist. Geometry is intentionally
+  // faceted so cel bands read like painted animation cels rather than plastic.
+  rig.part(new CylinderGeometry(0.39, 0.29, torsoHeight, 8), primary, rig.torsoPivot, {
+    position: [0, torsoHeight * 0.5, 0], scale: [1.12, 1, 0.72], ink: 2.2,
+  });
+  rig.part(new BoxGeometry(0.2, torsoHeight * 0.66, 0.035), secondary, rig.torsoPivot, {
+    position: [0, torsoHeight * 0.57, 0.275], outline: false,
+  });
+  // Angular lapels and bow tie.
+  for (const side of [-1, 1]) {
+    rig.part(new BoxGeometry(0.14, 0.58, 0.04), id === 'lucifer' ? accent : secondary, rig.torsoPivot, {
+      position: [side * 0.14, torsoHeight * 0.72, 0.292], rotation: [0, 0, side * -0.32], outline: false,
+    });
+    rig.part(new ConeGeometry(0.16, 0.32, 4), primary, rig.torsoPivot, {
+      position: [side * 0.46, torsoHeight * 0.91, 0], rotation: [0, 0, side * -Math.PI / 2], ink: 1.5,
+    });
+    rig.part(new ConeGeometry(0.095, 0.18, 4), accent, rig.torsoPivot, {
+      position: [side * 0.085, torsoHeight * 0.91, 0.31], rotation: [0, 0, side * Math.PI / 2], outline: false,
+    });
+  }
+
+  if (id === 'rosie' || id === 'velvette' || custom?.suit === 'victorian') {
+    rig.part(new CylinderGeometry(0.28, id === 'rosie' ? 0.65 : 0.48, legLength * 0.82, 12), primary, rig.hips, {
+      position: [0, 0.05, 0], scale: [1, 1, 0.78], ink: 2,
+    });
+  }
+  if (custom?.suit === 'victorian' || id === 'alastor' || id === 'lucifer') {
+    for (const side of [-1, 1]) {
+      rig.part(new BoxGeometry(0.27, 0.8, 0.08), primary, rig.hips, {
+        position: [side * 0.18, -0.12, -0.23], rotation: [-0.15, 0, side * 0.08], ink: 1.5,
+      });
+    }
+  }
+
+  // Limbs use pivots at the joint, allowing snappy procedural animation now and
+  // direct replacement with AnimationMixer clips when a GLB/FBX rig is supplied.
+  const setupLeg = (leg: Group, side: number) => {
+    leg.position.set(side * 0.2, 0, 0);
+    rig.part(new CapsuleGeometry(0.105, legLength - 0.28, 4, 8), secondary, leg, {
+      position: [0, -legLength * 0.49, 0], ink: 1.7,
+    });
+    rig.part(new BoxGeometry(0.22, 0.15, 0.42), secondary, leg, {
+      position: [0, -legLength - 0.05, 0.09], ink: 1.7,
+    });
+  };
+  setupLeg(rig.leftLeg, -1);
+  setupLeg(rig.rightLeg, 1);
+
+  const armLength = tall ? 1.12 : 0.96;
+  const setupArm = (arm: Group, side: number, y: number, z = 0) => {
+    arm.position.set(side * 0.49, y, z);
+    rig.part(new CapsuleGeometry(0.09, armLength - 0.25, 4, 8), primary, arm, {
+      position: [0, -armLength * 0.45, 0], ink: 1.6,
+    });
+    rig.part(new SphereGeometry(0.12, 10, 8), skin, arm, {
+      position: [0, -armLength * 0.93, 0], scale: [0.86, 1.12, 0.82], ink: 1.4,
+    });
+  };
+  setupArm(rig.leftArm, -1, torsoHeight * 0.87);
+  setupArm(rig.rightArm, 1, torsoHeight * 0.87);
+  if (id === 'angel' || custom?.archetype === 'arachnid') {
+    for (const side of [-1, 1]) {
+      const arm = new Group();
+      rig.torsoPivot.add(arm);
+      setupArm(arm, side, torsoHeight * 0.57, -0.03);
+      rig.extraArms.push(arm);
+    }
+  }
+
+  rig.headPivot.position.set(0, headY, 0);
+  if (id === 'vox' || custom?.archetype === 'tv') {
+    rig.part(new BoxGeometry(0.84, 0.68, 0.56), secondary, rig.headPivot, { ink: 2.3 });
+    rig.part(new BoxGeometry(0.71, 0.54, 0.025), rig.material('#154553', colors.glow, colors.glow, 0.3), rig.headPivot, {
+      position: [0, 0, 0.294], outline: false,
+    });
+    for (const side of [-1, 1]) {
+      rig.part(new BoxGeometry(0.16, 0.045, 0.015), rig.glow(colors.glow, 1.8), rig.headPivot, {
+        position: [side * 0.17, 0.07, 0.315], rotation: [0, 0, side * -0.16], outline: false,
+      });
+    }
+    const smileCurve = new CatmullRomCurve3([new Vector3(-0.19, -0.1, 0.317), new Vector3(0, -0.18, 0.317), new Vector3(0.2, -0.08, 0.317)]);
+    rig.part(new TubeGeometry(smileCurve, 10, 0.018, 5, false), rig.glow(colors.glow, 1.7), rig.headPivot, { outline: false });
+    for (const side of [-1, 1]) {
+      rig.segment(rig.headPivot, new Vector3(side * 0.18, 0.34, 0), new Vector3(side * 0.32, 0.72, 0), 0.018, secondary);
+      rig.part(new SphereGeometry(0.045, 8, 6), rig.glow(colors.glow, 1.5), rig.headPivot, { position: [side * 0.32, 0.72, 0], outline: false });
+    }
+  } else {
+    const headRadius = id === 'pentious' ? 0.4 : 0.43;
+    const headScale: [number, number, number] = id === 'pentious' ? [0.82, 1.22, 0.82] : [0.9, 1.04, 0.8];
+    rig.part(new SphereGeometry(headRadius, 24, 18), skin, rig.headPivot, {
+      scale: headScale, ink: 2.1,
+    });
+    addFace(rig, definition, headRadius, headScale, custom);
+    if (!['rosie', 'pentious', 'husk'].includes(id)) {
+      rig.part(new SphereGeometry(0.44, 12, 10), hair, rig.headPivot, {
+        position: [0, 0.08, -0.095], scale: [0.96, 0.96, 0.74], ink: 1.8,
+      });
+    }
+    if (id === 'vaggie') {
+      rig.part(new CapsuleGeometry(0.24, 0.72, 6, 12), hair, rig.headPivot, {
+        position: [0, -0.36, -0.29], scale: [0.92, 1, 0.46], ink: 1.8,
+      });
+    }
+    if (id === 'velvette') {
+      for (const side of [-1, 1]) {
+        rig.part(new SphereGeometry(0.26, 12, 8), hair, rig.headPivot, { position: [side * 0.33, 0.32, -0.04], ink: 1.7 });
+      }
+    }
+    if (id === 'angel') {
+      rig.part(new IcosahedronGeometry(0.33, 1), hair, rig.headPivot, { position: [0, 0.27, -0.02], scale: [1.15, 0.6, 0.85], ink: 1.7 });
+      for (let i = 0; i < 5; i += 1) {
+        rig.part(new IcosahedronGeometry(0.19, 1), skin, rig.torsoPivot, {
+          position: [(i - 2) * 0.13, torsoHeight * 0.88 + Math.abs(i - 2) * -0.03, 0.21], outline: false,
+        });
+      }
+    }
+    // Graphic bangs sit in front of the hair shell and do not receive ink that
+    // could bleed into the eyes.
+    if (!['charlie', 'vaggie', 'alastor', 'lucifer'].includes(id)) for (const side of [-1, 0, 1]) {
+      rig.part(new ConeGeometry(0.13, 0.34, 5), hair, rig.headPivot, {
+        position: [side * 0.16, 0.27 - Math.abs(side) * 0.03, 0.245], rotation: [0.38, 0, Math.PI + side * 0.22], outline: false,
+      });
+    }
+  }
+
+  if (id === 'alastor') {
+    for (const side of [-1, 1]) {
+      rig.part(new ConeGeometry(0.13, 0.34, 5), hair, rig.headPivot, { position: [side * 0.3, 0.38, -0.02], rotation: [0, 0, side * -0.35], ink: 1.5 });
+      rig.part(new ConeGeometry(0.075, 0.17, 5), secondary, rig.headPivot, { position: [side * 0.36, 0.53, -0.02], rotation: [0, 0, side * -0.35], outline: false });
+    }
+    rig.antlers = addAntlers(rig, rig.headPivot, rig.material('#351c28', '#7dff9b'), 0.36, 0.7);
+  }
+  if (id === 'lucifer') {
+    const hat = addHat(rig, '#f3ecdc', '#a72840', 0.36);
+    rig.part(new SphereGeometry(0.075, 8, 6), accent, hat, { position: [0.08, 0.25, 0.35], outline: false });
+  }
+  if (id === 'rosie') {
+    const hat = addHat(rig, '#e7d9c8', '#26151e', 0.34, true);
+    rig.part(new ConeGeometry(0.07, 0.58, 6), accent, hat, { position: [0.31, 0.32, 0], rotation: [0, 0, -0.48], ink: 1.3 });
+  }
+  if (id === 'valentino') {
+    rig.normalWings = addWings(rig, rig.torsoPivot, 'moth', colors.primary, torsoHeight * 0.65, 0.8);
+    for (const side of [-1, 1]) {
+      const curve = new CatmullRomCurve3([new Vector3(side * 0.14, 0.35, 0), new Vector3(side * 0.26, 0.65, 0.02), new Vector3(side * 0.42, 0.69, 0.05)]);
+      rig.part(new TubeGeometry(curve, 8, 0.02, 5, false), secondary, rig.headPivot, { outline: false });
+    }
+    for (let i = 0; i < 7; i += 1) {
+      rig.part(new IcosahedronGeometry(0.16, 1), rig.material('#e5b6cc'), rig.torsoPivot, {
+        position: [(i - 3) * 0.12, torsoHeight * 0.88, 0.12], outline: false,
+      });
+    }
+  }
+  if (id === 'vaggie') {
+    const ribbon = rig.part(heartGeometry(0.28), accent, rig.headPivot, { position: [0.27, 0.15, -0.26], rotation: [0, 0, -0.4], outline: false });
+    ribbon.scale.set(1, 1.8, 1);
+  }
+  if (id === 'husk') {
+    for (const side of [-1, 1]) {
+      rig.part(new ConeGeometry(0.17, 0.4, 4), secondary, rig.headPivot, { position: [side * 0.25, 0.38, -0.02], rotation: [0, 0, side * -0.18], ink: 1.6 });
+      rig.part(new BoxGeometry(0.18, 0.045, 0.04), accent, rig.headPivot, { position: [side * 0.15, 0.2, 0.31], rotation: [0, 0, side * 0.28], outline: false });
+    }
+    rig.part(new SphereGeometry(0.17, 10, 8), rig.material('#d8c4aa'), rig.headPivot, { position: [0, -0.1, 0.3], scale: [1.2, 0.65, 0.55], outline: false });
+    rig.normalWings = addWings(rig, rig.torsoPivot, 'feathered', '#3b2b3c', torsoHeight * 0.65, 0.68);
+  }
+  if (id === 'pentious') {
+    rig.part(new SphereGeometry(0.62, 12, 10), secondary, rig.headPivot, { position: [0, 0, -0.2], scale: [1.2, 1, 0.28], ink: 2 });
+    for (const side of [-1, 1]) {
+      rig.part(new SphereGeometry(0.12, 8, 6), accent, rig.headPivot, { position: [side * 0.37, 0.08, -0.025], scale: [1, 1.3, 0.15], outline: false });
+      rig.part(new SphereGeometry(0.05, 8, 6), secondary, rig.headPivot, { position: [side * 0.37, 0.08, -0.005], outline: false });
+    }
+    addHat(rig, '#272733', '#b34c70', 0.43);
+    addTail(rig, rig.hips, colors.skin, true);
+  }
+
+  // Modular custom-sinner anatomy.
+  if (custom) {
+    if (custom.horns === 'antlers') rig.antlers = addAntlers(rig, rig.headPivot, secondary, 0.32, 0.75);
+    if (custom.horns === 'curved' || custom.horns === 'spikes') {
+      for (const side of [-1, 1]) {
+        rig.part(new ConeGeometry(custom.horns === 'spikes' ? 0.1 : 0.13, custom.horns === 'spikes' ? 0.55 : 0.42, 7), accent, rig.headPivot, {
+          position: [side * 0.25, 0.42, -0.02], rotation: [0, 0, side * -0.55], ink: 1.6,
+        });
+      }
+    }
+    if (custom.wings !== 'none') rig.normalWings = addWings(rig, rig.torsoPivot, custom.wings, colors.secondary, torsoHeight * 0.68, 0.72);
+    if (custom.tail !== 'none') addTail(rig, rig.hips, colors.primary, custom.tail === 'serpent');
+    if (custom.archetype === 'animalistic') {
+      for (const side of [-1, 1]) rig.part(new ConeGeometry(0.15, 0.36, 4), hair, rig.headPivot, { position: [side * 0.24, 0.39, 0], rotation: [0, 0, side * -0.2], ink: 1.5 });
+    }
+    if (custom.archetype === 'avian') addWings(rig, rig.hips, 'feathered', colors.hair, -0.05, 0.38);
+    if (custom.archetype === 'skeletal' || custom.face === 'skull') {
+      for (let y = 0.32; y < 0.9; y += 0.18) rig.part(new TorusGeometry(0.25, 0.028, 5, 10, Math.PI), skin, rig.torsoPivot, { position: [0, y, 0.24], rotation: [0, 0, Math.PI], outline: false });
+    }
+  }
+
+  // Ultimate silhouette layer. These meshes are cheap when hidden and avoid
+  // rebuilding materials mid-combat.
+  const demonMat = rig.glow(colors.glow, 1.55, 0.72);
+  if (id === 'lucifer') {
+    for (let tier = 0; tier < 3; tier += 1) {
+      const wings = addWings(rig, rig.demonGroup, 'feathered', '#f4e5c4', 1.45 + tier * 0.33, 1.05 - tier * 0.14, false);
+      wings.rotation.z = tier === 0 ? 0.25 : tier === 2 ? -0.25 : 0;
+    }
+    rig.part(new TorusGeometry(0.43, 0.035, 8, 32), demonMat, rig.demonGroup, { position: [0, rig.height + 0.22, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+  } else if (id === 'alastor') {
+    for (const side of [-1, 0, 1]) {
+      const curve = new CatmullRomCurve3([new Vector3(side * 0.3, 0.4, -0.2), new Vector3(side * 1.1, 1.2, -0.45), new Vector3(side * 0.8, 2.5 + Math.abs(side) * 0.3, -0.2), new Vector3(side * 1.45, 3.1, 0.2)]);
+      rig.part(taperedTube(curve, 0.14, 24, 8), rig.material('#160f20', colors.glow), rig.demonGroup, { ink: 1.8 });
+    }
+  } else {
+    for (let i = 0; i < 8; i += 1) {
+      const angle = (i / 8) * Math.PI * 2;
+      const shard = rig.part(new IcosahedronGeometry(0.12 + (i % 2) * 0.05, 0), demonMat, rig.demonGroup, {
+        position: [Math.cos(angle) * 0.85, 1.1 + (i % 3) * 0.55, Math.sin(angle) * 0.85], outline: false,
+      });
+      shard.userData.float = true;
+      shard.userData.baseY = shard.position.y;
+    }
+  }
+  rig.part(new RingGeometry(0.85, 1.05, 40), demonMat, rig.demonGroup, { position: [0, 0.04, 0], rotation: [-Math.PI / 2, 0, 0], outline: false });
+  if (id === 'alastor') {
+    rig.part(new TorusGeometry(1.35, 0.025, 6, 48), demonMat, rig.demonGroup, { position: [0, 1.75, -0.35], outline: false });
+  }
+
+  const dimensions: CharacterDimensions = { torsoHeight, legLength, armLength, hipsY, headY };
+  addCharacterDetails(rig, definition, dimensions, custom);
+  addWeapon(rig, id, colors);
+  rig.batchStaticMeshes();
+  rig.root.userData.rig = rig;
+  return rig;
+}
+
+export type NPCArchetype = 'sinner' | 'cannibal' | 'drone' | 'imp' | 'enforcer' | 'exorcist';
+
+export function createNPCRig(kind: NPCArchetype, primaryColor: string, accentColor: string): CharacterRig {
+  const short = kind === 'imp';
+  const rig = new CharacterRig(short ? 1.8 : 2.85);
+  const hipsY = short ? 0.72 : 1.18;
+  const torsoH = short ? 0.65 : 0.95;
+  rig.hips.position.y = hipsY;
+  rig.hips.userData.baseY = hipsY;
+  const primary = rig.material(primaryColor, accentColor);
+  const dark = rig.material('#211620', '#8e4564');
+  const skinColor = kind === 'exorcist' ? '#eee9df' : kind === 'cannibal' ? '#ead8c9' : kind === 'imp' ? '#c84d50' : '#ba8e9f';
+  const skin = rig.material(skinColor, '#ffc0c8');
+  const glow = rig.glow(accentColor, 1.45);
+
+  rig.part(new CylinderGeometry(short ? 0.28 : 0.34, 0.25, torsoH, 7), primary, rig.torsoPivot, { position: [0, torsoH * 0.5, 0], scale: [1, 1, 0.72], ink: 1.8 });
+  for (const [leg, side] of [[rig.leftLeg, -1], [rig.rightLeg, 1]] as const) {
+    leg.position.set(side * 0.17, 0, 0);
+    rig.part(new CapsuleGeometry(0.085, short ? 0.35 : 0.72, 3, 6), dark, leg, { position: [0, short ? -0.35 : -0.57, 0], outline: false });
+    rig.part(new BoxGeometry(0.18, 0.12, 0.32), dark, leg, { position: [0, short ? -0.67 : -1.08, 0.07], outline: false });
+  }
+  for (const [arm, side] of [[rig.leftArm, -1], [rig.rightArm, 1]] as const) {
+    arm.position.set(side * (short ? 0.32 : 0.43), torsoH * 0.82, 0);
+    rig.part(new CapsuleGeometry(0.075, short ? 0.38 : 0.64, 3, 6), primary, arm, { position: [0, short ? -0.29 : -0.44, 0], outline: false });
+    rig.part(new SphereGeometry(0.09, 8, 6), skin, arm, { position: [0, short ? -0.55 : -0.83, 0], outline: false });
+  }
+  rig.headPivot.position.set(0, torsoH + (short ? 0.4 : 0.48), 0);
+
+  if (kind === 'drone') {
+    rig.part(new BoxGeometry(0.72, 0.56, 0.45), dark, rig.headPivot, { ink: 1.8 });
+    rig.part(new PlaneGeometry(0.57, 0.4), glow, rig.headPivot, { position: [0, 0, 0.232], outline: false });
+    rig.part(new BoxGeometry(0.3, 0.05, 0.02), dark, rig.headPivot, { position: [0, 0.03, 0.245], outline: false });
+  } else if (kind === 'exorcist') {
+    rig.part(new SphereGeometry(0.38, 12, 8), skin, rig.headPivot, { scale: [0.9, 1, 0.75], ink: 1.8 });
+    rig.part(new SphereGeometry(0.34, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.58), dark, rig.headPivot, { position: [0, 0.02, 0.11], rotation: [Math.PI / 2, 0, 0], outline: false });
+    for (const x of [-0.12, 0.12]) rig.part(new BoxGeometry(0.04, 0.2, 0.02), glow, rig.headPivot, { position: [x, 0.03, 0.32], rotation: [0, 0, x > 0 ? -0.3 : 0.3], outline: false });
+    addWings(rig, rig.torsoPivot, 'feathered', '#e6e4df', torsoH * 0.7, 0.65, false, false);
+    rig.part(new TorusGeometry(0.34, 0.025, 6, 24), glow, rig.headPivot, { position: [0, 0.52, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+  } else {
+    rig.part(new SphereGeometry(short ? 0.32 : 0.37, 12, 8), skin, rig.headPivot, { scale: [0.9, 1, 0.8], ink: 1.8 });
+    const npcHeadRadius = short ? 0.32 : 0.37;
+    addNPCFace(rig, kind, accentColor, npcHeadRadius, [0.9, 1, 0.8]);
+    if (kind === 'sinner' || kind === 'enforcer') {
+      rig.part(new SphereGeometry(npcHeadRadius * 1.025, 14, 9, 0, Math.PI * 2, 0, Math.PI * 0.42), dark, rig.headPivot, { position: [0, 0.025, -0.025], scale: [0.9, 1, 0.8], outline: false });
+    }
+    if (kind === 'cannibal') addHat(rig, '#dfd2bd', '#4b2430', 0.29, true);
+    if (kind === 'imp') {
+      for (const side of [-1, 1]) rig.part(new ConeGeometry(0.09, 0.38, 6), dark, rig.headPivot, { position: [side * 0.18, 0.33, 0], rotation: [0, 0, side * -0.35], ink: 1.4 });
+    }
+    if (kind === 'enforcer') {
+      rig.part(new BoxGeometry(0.9, 0.15, 0.35), dark, rig.torsoPivot, { position: [0, torsoH * 0.86, 0], ink: 1.5 });
+      rig.part(new CylinderGeometry(0.055, 0.07, 1.25, 7), dark, rig.rightArm, { position: [0, -0.65, 0.28], rotation: [0.3, 0, 0], ink: 1.4 });
+    }
+  }
+  const collar = rig.material(kind === 'exorcist' ? '#f3eee2' : '#dbc9c2', accentColor);
+  for (const side of [-1, 1]) {
+    rig.part(new BoxGeometry(short ? 0.09 : 0.12, torsoH * 0.45, 0.025), kind === 'exorcist' ? primary : dark, rig.torsoPivot, {
+      position: [side * (short ? 0.075 : 0.1), torsoH * 0.68, short ? 0.2 : 0.25], rotation: [0, 0, side * -0.35], outline: false,
+    });
+  }
+  rig.part(new ConeGeometry(short ? 0.07 : 0.085, short ? 0.24 : 0.34, 4), collar, rig.torsoPivot, { position: [0, torsoH * 0.64, short ? 0.21 : 0.26], rotation: [0, 0, Math.PI], outline: false });
+  if (kind === 'exorcist') {
+    rig.part(new CylinderGeometry(0.27, 0.48, 0.85, 10), primary, rig.hips, { position: [0, -0.15, 0], scale: [1, 1, 0.72], ink: 1.5 });
+    rig.part(new CylinderGeometry(0.025, 0.03, 1.8, 7), dark, rig.rightArm, { position: [0, -0.72, 0.22], rotation: [0.18, 0, 0], ink: 1.2 });
+    rig.part(new ConeGeometry(0.085, 0.34, 4), glow, rig.rightArm, { position: [0, 0.25, 0.05], rotation: [0.18, 0, 0], outline: false });
+  } else if (kind === 'drone') {
+    for (const side of [-1, 1]) {
+      rig.segment(rig.headPivot, new Vector3(side * 0.16, 0.27, 0), new Vector3(side * 0.28, 0.58, 0), 0.015, dark, false);
+      rig.part(new SphereGeometry(0.035, 7, 5), glow, rig.headPivot, { position: [side * 0.28, 0.58, 0], outline: false });
+    }
+  } else if (kind === 'imp') {
+    addTail(rig, rig.hips, '#a93248');
+  } else {
+    for (let i = 0; i < 2; i += 1) rig.part(new SphereGeometry(0.025, 7, 5), collar, rig.torsoPivot, { position: [0, torsoH * (0.35 + i * 0.15), short ? 0.21 : 0.26], outline: false });
+  }
+  rig.batchStaticMeshes();
+  return rig;
+}

@@ -1,2 +1,267 @@
-# hazbin-hotel-game
-here we build hazbin hotel project to get vivpop to reply
+# HAZBIN // ASCENSION
+
+**Ascension to Overlord** — a non-commercial, free-to-play *Hazbin Hotel* fan-game vertical slice. This repository contains a playable TypeScript + Three.js/WebGL2 + React reference runtime, all eleven canon move kits, a modular Sinner/Overlord creator, six connected Pride Ring districts, complete turf/Extermination progression, original procedural stand-in art and synthesized audio, and engine-port/asset-pipeline documentation.
+
+> **Fan-project notice:** *Hazbin Hotel* and its characters belong to Vivienne Medrano / SpindleHorse. This is an unofficial, non-commercial fan project and is not affiliated with or endorsed by SpindleHorse, A24, or Amazon. Do not sell builds, characters, soul contracts, upgrades, or currency. No ripped show models, textures, voices, or music are included. Confirm permission before distributing any third-party or canonical art assets.
+
+---
+
+## Run it
+
+Requirements: **Node.js 22.12+** (Node 22 LTS recommended), npm, and a WebGL2-capable browser.
+
+```bash
+npm ci
+npm run dev
+# Open the printed URL (default: http://localhost:5173)
+
+npm run typecheck   # strict TypeScript project check
+npm run build       # production bundle in dist/
+npm run preview     # serve dist/ on 0.0.0.0
+npm run verify      # typecheck + 80 deterministic Chromium/WebGL2 assertions
+```
+
+`npm run verify` starts an isolated Vite server on port 5173 when one is not already running, executes progression, mechanics/UI, generated-GLB rig, and visual-rig polish suites, then cleans up its processes. It uses `@sparticuz/chromium` by default; set `CHROMIUM_PATH=/path/to/chrome` to use another Chromium, or `HAZBIN_TEST_URL=http://host:port/` to test an existing deployment. Minimal Linux containers without Chromium’s system libraries can decompress the package’s `bin/al2023.tar.br` bundle with Brotli, extract it under `/tmp/al2023`, and prefix the command with `LD_LIBRARY_PATH=/tmp/al2023/lib`. Individual suites are available as `verify:progression`, `verify:mechanics`, `verify:rig`, and `verify:polish` while `npm run dev` is running.
+
+There are no API keys, accounts, paid assets, backend services, or install-time asset downloads. Progress saves locally under `hazbin-ascension-save-v1`; private browsing falls back to an in-memory save.
+
+**First five minutes:** Enter the Pride Ring → walk up the red carpet → press **F** beside Vaggie → complete the Hotel briefing → press **Tab** → select **Downtown** → take the free 666 Taxi. Clear the relay guards, destroy the unshielded relay, defeat its lieutenant, and press **F** at the gold beacon to sign the district.
+
+---
+
+## Controls
+
+| Input | Action |
+|---|---|
+| **WASD / Arrow keys** | Camera-relative movement |
+| **Mouse** | Orbit camera after clicking the viewport; wheel zooms |
+| **Right-drag** | Fallback camera orbit when pointer lock is unavailable |
+| **Shift** | Character-specific traversal / sprint; hold in air to glide on capable kits |
+| **Space** | Jump; Lucifer and feathered custom characters have an extra air jump; hold to glide where available |
+| **J / Left click** | Buffered four-hit light combo |
+| **K / Right click** | Heavy launcher (a right-click also begins a camera drag) |
+| **E** | Signature ranged / area skill |
+| **Q** | Block, counter, reflect barrier, shadow-step, or glitch dash |
+| **R** | Full Demon ultimate at 100% charge |
+| **F** | Talk / sign soul contract / start Extermination event |
+| **Tab** | District map, soul contracts, upgrades, free taxi |
+| **Esc** | Pause / back |
+| **M** | Master mute |
+
+Coarse-pointer/touch devices receive an analog joystick and labeled action buttons. Touch and keyboard interaction share the same interaction queue.
+
+---
+
+## What is playable
+
+### The loop: Ascension to Overlord
+
+1. **Hotel safe hub:** Vaggie’s story briefing, Husk’s healing drink, contract board, rapid sanctuary regeneration, roster and creator previews.
+2. **Turf war:** defeat shield-linked relay guards → break the propaganda relay → defeat the named rival lieutenant → sign the block’s soul contract.
+3. **Build an Overlord:** claimed turf grants Power, souls, a permanent passive buff, and story unlocks. Spend souls on three ranks each of Vitality, Ferocity, and Flow.
+4. **Reactive streets:** sinners film combat, cower, flee, taunt, charm/react to statuses, and ambush; guards coordinate around relays and exorcists arrive in escalating waves.
+5. **Extermination finale:** survive six waves / 60 seconds inside the Border’s 100 m event radius. Leaving or dying fails the attempt; it can be retried freely and replayed for souls.
+6. **Free roster:** every canon fighter is earned in play. There is no real-money currency, gacha, premium unlock path, or paywall.
+
+### Districts and permanent rewards
+
+Coordinates use **1 Three.js unit = 1 metre**, Y-up, and district centers in `(X, Z)`.
+
+| District | Center | Contract / event | Power + souls | Permanent buff | Unlock |
+|---|---:|---|---:|---|---|
+| Hazbin Hotel | `(0, 0)` | Vaggie’s prologue briefing | `0 + 50` | Sanctuary: rapid healing in the plaza | Vaggie |
+| Downtown | `(0, -200)` | 666 Propaganda Relay → Marty “The Margin” Maw | `120 + 180` | +20% souls from defeated enemies | Alastor |
+| Cannibal Town | `(215, -40)` | Old Town Dinner Bell → Martha Mayhem | `140 + 210` | 5% direct-hit lifesteal | Rosie |
+| Vee Tower | `(-215, -40)` | VoxTek Uplink Spire → Chad, VP of Synergy | `170 + 250` | Signature cooldowns recover 15% faster | Vox |
+| Weapons Sector | `(0, 220)` | Carmine Foundry Control → Briggs, Steel Broker | `160 + 240` | +15% outgoing damage | Sir Pentious |
+| Extermination Border | `(255, 210)` | Survive 60 s / six exorcist waves | `250 + 360` | +20% ultimate gain | Lucifer |
+
+All roads are traversable without a loading screen. The taxi is a complimentary convenience, not a progression gate.
+
+### All free character unlocks
+
+| Character | Gameplay requirement | Combat identity |
+|---|---|---|
+| Charlie Morningstar | Initial roster | Trident/firework all-rounder; Razzle & Dazzle shield/parry; Demon Princess support aura |
+| Custom Sinner / Overlord | Initial creator | Six archetypes with modular anatomy, tailoring, palette, signature, and Full Demon layer |
+| Vaggie | Complete Hotel briefing | Precise angelic-spear riposte and Exorcist’s Answer |
+| Alastor | Claim Downtown | Cane/tendril space control; shadow minions; static-step; eldritch Radio Wendigo |
+| Rosie | Claim Cannibal Town | Parasol/charm potluck control; polite draining counter and cannibal swarm |
+| Vox | Claim Vee Tower | Cable/hypnosis control, shark-drone/static pressure, glitch dash, media blackout |
+| Sir Pentious | Claim Weapons Sector | Egg Boi artillery, venomous sweeps, Death Ray Mark IX |
+| Lucifer | Survive the Border | Golden fire/constructs, aerial mobility, six-wing reflector, Seraphim meteor dives |
+| Valentino | Defeat 8 Vee-district hostiles | Acid/pistol zoning, chaining smoke and poison |
+| Velvette | Reach 300 Overlord Power | Fast viral-mark rushdown and runway traversal |
+| Angel Dust | Achieve an 8-hit combo | Multi-arm web/tommy-gun bullet ballet |
+| Husk | Claim your first turf district | Card/gambler mid-range kit, critical-hit Royal Flush |
+
+The complete move data—damage, cooldowns, colors, durations, descriptions, passives, and traversal speeds—is in [`src/game/data/characters.ts`](src/game/data/characters.ts).
+
+### Upgrades
+
+| Contract upgrade | Effect per rank | Rank costs (souls) |
+|---|---|---|
+| Borrowed Vitality | +25 maximum health | 90 / 170 / 280 |
+| Sharpened Clause | +10% outgoing damage | 110 / 200 / 320 |
+| Broadcast Eternity | −8% signature cooldown | 100 / 190 / 300 |
+
+Multipliers stack with district passives and Full Demon modifiers through `CombatModifiers`.
+
+---
+
+## Exact repository structure
+
+```text
+hazbin-hotel-game/
+├── index.html                       # Web entry + metadata
+├── package.json                     # Vite/TypeScript/React/Three scripts and dependencies
+├── tsconfig.json                    # Strict ES2022 project config
+├── vite.config.ts                   # 0.0.0.0 dev/preview host and ES2022 build
+├── public/
+│   ├── favicon.svg                  # Original pentagram favicon
+│   └── models/
+│       ├── README.md                # Drop-zone and legal/scale rules
+│       └── manifest.example.json    # Example external-rig manifest
+├── docs/
+│   ├── RENDERING.md                 # Exact GLSL math, post chain, Unity/UE5 material nodes
+│   ├── ASSET_PIPELINE.md            # Blender → GLB/FBX → playable rig + modular props
+│   ├── UNITY_UE5_PORTING.md         # Component hierarchies, Blueprint/state graphs, settings
+│   └── LEVELS_AND_COMBAT.md         # World layout, encounter tables, frame/action contracts
+├── scripts/verify/                  # Reproducible Chromium progression, kit, UI, and GLB tests
+└── src/
+    ├── main.tsx                     # React root + self-hosted Latin font subsets
+    ├── App.tsx                      # Game lifecycle and React ↔ simulation event bridge
+    ├── styles.css                   # Channel 666 cut-corner UI, HUD, responsive/touch themes
+    ├── vite-env.d.ts                # Vite ImportMeta types
+    ├── components/
+    │   ├── TitleScreen.tsx          # Broadcast title / news / progress card
+    │   ├── RosterScreen.tsx         # All canon/custom kits + live 3D preview
+    │   ├── CreatorScreen.tsx        # Modular anatomy, suit, face, palette, archetype
+    │   ├── HUD.tsx                  # Vitals, cooldowns, style, waypoint, minimap, barks
+    │   ├── MapScreen.tsx            # SVG city map, district details, contracts, upgrades, taxi
+    │   ├── PauseScreen.tsx          # Settings, controls, return/reset flow
+    │   ├── Overlays.tsx             # Dialogue, toasts, death, interaction, touch controls
+    │   └── CharacterPortrait.tsx    # Lightweight original SVG portraits
+    └── game/
+        ├── Game.ts                  # Fixed-step orchestrator, progression, events, snapshots
+        ├── types.ts                 # Shared character/district/save/VFX contracts
+        ├── assets/
+        │   └── RigAssetAdapter.ts   # Lazy GLB/FBX loader, skinned cel rig, clips, sockets, skins
+        ├── core/
+        │   ├── InputManager.ts      # Keyboard/mouse/pointer-lock/touch action bridge
+        │   ├── CameraRig.ts         # Title, preview, and collision-aware play cameras
+        │   └── AudioManager.ts      # 124 BPM synthesized cabaret score + procedural SFX buses
+        ├── data/
+        │   ├── characters.ts        # 11 canon kits + 6 custom archetypes
+        │   ├── districts.ts         # Six district definitions and spatial lookup
+        │   └── dialogue.ts          # Briefings, intros, clears, character barks
+        ├── entities/
+        │   ├── CharacterFactory.ts  # Procedural modular rigs + external-resolver seam
+        │   ├── Player.ts            # Buffered combat, defense, traversal, demon, style
+        │   └── NPC.ts               # Civilians, guards, ambushers, lieutenants, exorcists
+        ├── rendering/
+        │   ├── CelMaterial.ts       # 3-band cel/rim/fog + skinned/morphed masked ink hull
+        │   └── PostFX.ts            # Half-float HDR, bloom, grade, output, MSAA/FXAA
+        ├── systems/
+        │   ├── ProgressionStore.ts  # Versioned save, free unlocks, upgrades, settings
+        │   └── VFXSystem.ts         # Pooled particles/trails/rings/beams/decals/projectiles/numbers
+        └── world/
+            ├── World.ts             # Streamed district chunks, roads, Hotel, sky/moon/ash, collision
+            └── SignalTower.ts       # Guard-linked shields, relay destruction, claim beacon
+```
+
+---
+
+## Architecture and runtime contracts
+
+### Simulation and presentation
+
+- **Fixed gameplay step:** `1 / 60 s`; frame delta is clamped to 50 ms and at most five fixed steps run per rendered frame to avoid spiral-of-death stalls.
+- **Render/simulation separation:** React receives throttled HUD snapshots every **75 ms**, not every frame. Three.js owns the world; React never reconciles scene meshes.
+- **Hit-stop:** combat hit-stop pauses gameplay accumulation while camera, world animation, VFX at 8% speed, shaders, and post FX continue. Typical light/heavy/launcher hit-stop is **42 / 75 / 85 ms**; relay destruction uses **140 ms**.
+- **Responsiveness:** **190 ms** action buffer, **120 ms** coyote time, post-hit cancels 45 ms after contact, soft facing assistance, input-triggered squash/stretch, procedural pose smoothing, and 45/90 ms imported-clip cross-fades.
+- **Event flow:** `InputManager → Game.fixedUpdate → Player/NPC/World/VFX → callbacks → App → screens`. Story dialogue freezes combat without losing the current scene.
+- **State preservation:** opening the roster/creator from pause or the map stores player position/yaw and restores it on return. A fresh menu deploy clears stale skill/defense cooldowns.
+
+### Streaming, LOD, collision, and budgets
+
+- District chunk visibility: **285 m**, always including the active district.
+- High-detail props/windows/road dressing: **155 m**.
+- Signal tower visibility: **310 m**.
+- Static collision spatial hash: **36 m cells**; player radius **0.55 m**.
+- NPCs instantiate per district on first activation, update only the active district, use cheap crowd separation and telegraphed attacks, and disappear/reconcile correctly after turf is claimed.
+- Procedural rigs merge same-pivot opaque pieces by material and ink thickness while preserving articulated pivots, sway groups, floating demon props, sockets, and facial decals. Shared material caches avoid duplicate shader instances; measured gameplay views dropped from **520 → 389 calls** at the Hotel and **497 → 382** in Vee Tower after the detail pass.
+- Impact particles are pooled; transient meshes, trails, and damage labels are capped and cleaned up. Projectiles have a hard **64-instance cap** and dispose unique GPU resources on expiry or clear.
+- **Cinema:** device pixel ratio cap **1.4**, half-float HDR, 4× MSAA render targets, bloom, ACES output; no FXAA.
+- **Performance:** DPR cap **1.0**, 0× MSAA + FXAA when post is enabled. Performance + Bloom Off bypasses `EffectComposer` and renders directly to the canvas.
+- Headless SwiftShader is not representative of hardware frame rate. The polished performance-mode gameplay checks rendered **56.8k triangles / 30 programs** at the Hotel and **47.8k / 35** in Vee Tower with zero browser/shader issues; profile on target GPUs before setting final console/mobile budgets.
+
+### Save schema
+
+`ProgressionStore` loads and sanitizes version `1`, preserving settings across a full reset. Stored fields are:
+
+```ts
+{
+  version: 1,
+  selected, unlocked, souls, power, claimed,
+  briefingComplete, exterminationSurvived,
+  killsByDistrict, bestCombo,
+  upgrades: { vitality, ferocity, flow },
+  custom,
+  settings: { audio, music, bloom, outlines, shake, quality, sensitivity }
+}
+```
+
+Claimed districts reconcile tower and guard state on startup; claimed districts stop hostile guard aggro and display gold beacons.
+
+---
+
+## Rendering and asset replacement
+
+The hybrid look is deliberate: **crimson, foggy, emissive UE-inspired environments** behind **clean Unity-inspired three-band cel characters** with violet/magenta shadows, warm rim light, and resolution-stable inverted-hull ink.
+
+The procedural presentation pass adds curved illustrated face decals with separate Full Demon eyes, woven/pinstripe/scale fabric maps, tapered hair and horns, layered costume construction, distinct accessories, soft altitude-aware contact shadows, subtle coat/cable/wing secondary motion, and same-pivot static mesh batching. Streets add seeded asphalt grain/cracks, wet neon reflections, crosswalks, manholes, posters, festoon cables, steam, and district-specific props; relay shields use an animated Fresnel/grid shader. Cinema bloom is tuned to **0.62 strength / 0.45 radius / 0.92 threshold** so neon retains mullions and facade detail.
+
+- Exact cel, outline, sky, pentagram moon, ash, bloom, grade, and color-space equations: **[docs/RENDERING.md](docs/RENDERING.md)**.
+- Step-by-step Blender/DCC export, socket naming, clip contract, GLB/FBX registration, eyes/teeth masking, modular skins, validation, and troubleshooting: **[docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md)**.
+- Exact Unity URP and Unreal Engine 5 component hierarchies, input/state/Blueprint graphs, movement values, material/post nodes, World Partition/WP equivalents: **[docs/UNITY_UE5_PORTING.md](docs/UNITY_UE5_PORTING.md)**.
+- Blockout dimensions, roads, encounter placement, combat timings, AI state machines, and acceptance checklist: **[docs/LEVELS_AND_COMBAT.md](docs/LEVELS_AND_COMBAT.md)**.
+
+The shipped procedural rigs make the game immediately runnable. To use authored characters, preload them and install the existing resolver before constructing `Game`:
+
+```ts
+import { RigAssetLibrary } from './game/assets/RigAssetAdapter';
+import { setCharacterRigResolver } from './game/entities/CharacterFactory';
+
+const rigs = new RigAssetLibrary();
+await rigs.preload({ alastor: '/models/alastor/alastor.glb' });
+setCharacterRigResolver((definition) =>
+  definition.id === 'alastor'
+    ? rigs.instantiate('alastor', ALASTOR_MANIFEST)
+    : null, // null keeps the procedural fallback
+);
+```
+
+GLTF/FBX loaders are dynamically imported only when this path is used. Imported rigs support GPU skinning, morph normals/positions, mapped albedo/emissive textures, ink masks, shared-skeleton modular clothing, rigid socket props, Full Demon subtrees/morphs, and all existing combat callbacks.
+
+---
+
+## Verification status
+
+Validated in this workspace:
+
+- `npm run typecheck` — passes with strict unused/type checks.
+- `npm run build` — production Vite bundle succeeds.
+- Headless Chromium/WebGL2 — title, roster, creator, Hotel HUD, combat, map, and shader compilation checked without page/shader errors.
+- `npm run verify` — **80 checks total**, with zero page/console/shader errors:
+  - **45 progression assertions:** briefing, touch interaction, all four relay chains, six-wave Border survival, all eleven free canon unlocks, Full Demon activation for every canon kit, upgrades, persistence, pause-roster restoration, death, and Hotel respawn.
+  - **14 mechanics/UI checks:** custom-contract Power, Vox’s two drones, projectile cap/cleanup, Rosie’s early perfect counter, Velvette hit-stop, Angel’s once-per-string finisher, NPC outlines, creator CTA/deployment, and keyboard mute.
+  - **10 generated-rig checks:** skinned/morphed GLB + rigid socket prop, all 14 clips, cel/ink conversion, Full Demon morph, normalized one-shot scrubbing/replay reset, looping time scale, and exact `SOCKET_Trail` world origin.
+  - **11 visual-rig/polish checks:** all 11 canon rigs in normal/Full Demon combat and traversal poses, 24 pairwise creator builds covering every option, six NPC archetypes, demon-eye visibility, batching budgets, exact post-disposal GPU geometry/texture counts, 36 live character swaps, all streamed districts and four relay shield shaders.
+- Earlier real-input combat simulation — Alastor’s four-hit string + signature dealt damage (guard **84 → 25 HP**) and Full Demon activated.
+
+Hardware 60 fps is a target for the reference renderer/port, not a claim measured under software SwiftShader. See the performance and port budgets in the docs before shipping a native production build.
+
+## Legal and content notes
+
+The dialogue preserves the setting’s theatrical, darkly comedic, musically flavored, adult tone without reproducing episode scripts or voice performances. All music and sound effects are synthesized at runtime. Keep any distributed fan build free, clearly unofficial, and compliant with the rights holders’ current fan-work guidance.

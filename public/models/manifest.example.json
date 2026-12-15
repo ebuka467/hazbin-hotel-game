@@ -1,0 +1,46 @@
+{
+  "height": 3.45,
+  "yawOffset": 0,
+  "clips": {
+    "idle": "Idle",
+    "run": "Run",
+    "sprint": "Sprint",
+    "fall": "Fall",
+    "demonIdle": "DemonIdle",
+    "light1": "Light1",
+    "light2": "Light2",
+    "light3": "Light3",
+    "light4": "Light4",
+    "heavy": "Heavy",
+    "skill": "Skill",
+    "defense": "Defense",
+    "ultimate": "Ultimate",
+    "hurt": "Hurt",
+    "dead": "Dead"
+  },
+  "sockets": {
+    "root": "SOCKET_Root",
+    "head": "SOCKET_Head",
+    "weapon": "SOCKET_Weapon",
+    "trail": "SOCKET_Trail",
+    "back": "SOCKET_Back"
+  },
+  "materials": {
+    "Alastor_Suit": {
+      "color": "#8f2038",
+      "shadow": "#30132f",
+      "rim": "#8dffab",
+      "thickness": 2.1
+    },
+    "Alastor_Face": {
+      "color": "#d9d1c5",
+      "shadow": "#4b2346",
+      "rim": "#ff9baf",
+      "thickness": 1.8
+    },
+    "Alastor_Eyes": { "outline": false },
+    "Alastor_Teeth": { "outline": false }
+  },
+  "demonNode": "FX_FullDemon",
+  "demonMorph": "DemonGrin"
+}
