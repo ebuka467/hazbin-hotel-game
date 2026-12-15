@@ -1,6 +1,6 @@
 # HAZBIN // ASCENSION
 
-**Ascension to Overlord** — a non-commercial, free-to-play *Hazbin Hotel* fan-game vertical slice. This repository contains a playable TypeScript + Three.js/WebGL2 + React reference runtime, all eleven canon move kits, a modular Sinner/Overlord creator, six connected Pride Ring districts, complete turf/Extermination progression, original procedural stand-in art and synthesized audio, and engine-port/asset-pipeline documentation.
+**Ascension to Overlord** — a non-commercial, free-to-play *Hazbin Hotel* fan-game vertical slice. This repository contains a playable TypeScript + Three.js/WebGL2 + React reference runtime, all thirteen canon move kits, a modular Sinner/Overlord creator, six connected Pride Ring districts, complete turf/Extermination progression, original procedural stand-in art and synthesized audio, and engine-port/asset-pipeline documentation.
 
 > **Fan-project notice:** *Hazbin Hotel* and its characters belong to Vivienne Medrano / SpindleHorse. This is an unofficial, non-commercial fan project and is not affiliated with or endorsed by SpindleHorse, A24, or Amazon. Do not sell builds, characters, soul contracts, upgrades, or currency. No ripped show models, textures, voices, or music are included. Confirm permission before distributing any third-party or canonical art assets.
 
@@ -18,10 +18,10 @@ npm run dev
 npm run typecheck   # strict TypeScript project check
 npm run build       # production bundle in dist/
 npm run preview     # serve dist/ on 0.0.0.0
-npm run verify      # typecheck + 80 deterministic Chromium/WebGL2 assertions
+npm run verify      # typecheck + 117 deterministic Chromium/WebGL2 assertions
 ```
 
-`npm run verify` starts an isolated Vite server on port 5173 when one is not already running, executes progression, mechanics/UI, generated-GLB rig, and visual-rig polish suites, then cleans up its processes. It uses `@sparticuz/chromium` by default; set `CHROMIUM_PATH=/path/to/chrome` to use another Chromium, or `HAZBIN_TEST_URL=http://host:port/` to test an existing deployment. Minimal Linux containers without Chromium’s system libraries can decompress the package’s `bin/al2023.tar.br` bundle with Brotli, extract it under `/tmp/al2023`, and prefix the command with `LD_LIBRARY_PATH=/tmp/al2023/lib`. Individual suites are available as `verify:progression`, `verify:mechanics`, `verify:rig`, and `verify:polish` while `npm run dev` is running.
+`npm run verify` starts an isolated Vite server on port 5173 when one is not already running, executes progression, mechanics/UI, combat-expansion, generated-GLB rig, and visual-rig polish suites, then cleans up its processes. It uses `@sparticuz/chromium` by default; set `CHROMIUM_PATH=/path/to/chrome` to use another Chromium, or `HAZBIN_TEST_URL=http://host:port/` to test an existing deployment. Minimal Linux containers without Chromium’s system libraries can decompress the package’s `bin/al2023.tar.br` bundle with Brotli, extract it under `/tmp/al2023`, and prefix the command with `LD_LIBRARY_PATH=/tmp/al2023/lib`. Individual suites are available as `verify:progression`, `verify:mechanics`, `verify:expansion`, `verify:rig`, and `verify:polish` while `npm run dev` is running.
 
 There are no API keys, accounts, paid assets, backend services, or install-time asset downloads. Progress saves locally under `hazbin-ascension-save-v1`; private browsing falls back to an in-memory save.
 
@@ -37,9 +37,9 @@ There are no API keys, accounts, paid assets, backend services, or install-time 
 | **Mouse** | Orbit camera after clicking the viewport; wheel zooms |
 | **Right-drag** | Fallback camera orbit when pointer lock is unavailable |
 | **Shift** | Character-specific traversal / sprint; hold in air to glide on capable kits |
-| **Space** | Jump; Lucifer and feathered custom characters have an extra air jump; hold to glide where available |
-| **J / Left click** | Buffered four-hit light combo |
-| **K / Right click** | Heavy launcher (a right-click also begins a camera drag) |
+| **Space** | Jump; Lucifer, Carmilla, and feathered custom characters have an extra air jump; hold to glide where available |
+| **J / Left click** | Buffered five-hit light route; hit 4 launches and hit 5 is a kit-specific showstopper |
+| **K / Right click** | Heavy launcher; after hit 2–4, **K → J** branches and resumes the next light beat (RMB also starts a camera drag) |
 | **E** | Signature ranged / area skill |
 | **Q** | Block, counter, reflect barrier, shadow-step, or glitch dash |
 | **R** | Full Demon ultimate at 100% charge |
@@ -73,7 +73,7 @@ Coordinates use **1 Three.js unit = 1 metre**, Y-up, and district centers in `(X
 | Downtown | `(0, -200)` | 666 Propaganda Relay → Marty “The Margin” Maw | `120 + 180` | +20% souls from defeated enemies | Alastor |
 | Cannibal Town | `(215, -40)` | Old Town Dinner Bell → Martha Mayhem | `140 + 210` | 5% direct-hit lifesteal | Rosie |
 | Vee Tower | `(-215, -40)` | VoxTek Uplink Spire → Chad, VP of Synergy | `170 + 250` | Signature cooldowns recover 15% faster | Vox |
-| Weapons Sector | `(0, 220)` | Carmine Foundry Control → Briggs, Steel Broker | `160 + 240` | +15% outgoing damage | Sir Pentious |
+| Weapons Sector | `(0, 220)` | Carmine Foundry Control → Briggs, Steel Broker | `160 + 240` | +15% outgoing damage | Sir Pentious + Carmilla |
 | Extermination Border | `(255, 210)` | Survive 60 s / six exorcist waves | `250 + 360` | +20% ultimate gain | Lucifer |
 
 All roads are traversable without a loading screen. The taxi is a complimentary convenience, not a progression gate.
@@ -85,10 +85,12 @@ All roads are traversable without a loading screen. The taxi is a complimentary 
 | Charlie Morningstar | Initial roster | Trident/firework all-rounder; Razzle & Dazzle shield/parry; Demon Princess support aura |
 | Custom Sinner / Overlord | Initial creator | Six archetypes with modular anatomy, tailoring, palette, signature, and Full Demon layer |
 | Vaggie | Complete Hotel briefing | Precise angelic-spear riposte and Exorcist’s Answer |
-| Alastor | Claim Downtown | Cane/tendril space control; shadow minions; static-step; eldritch Radio Wendigo |
+| Alastor | Claim Downtown | Cane/tendril space control; three persistent Little Shadows; static-step; Radio Wendigo |
 | Rosie | Claim Cannibal Town | Parasol/charm potluck control; polite draining counter and cannibal swarm |
-| Vox | Claim Vee Tower | Cable/hypnosis control, shark-drone/static pressure, glitch dash, media blackout |
-| Sir Pentious | Claim Weapons Sector | Egg Boi artillery, venomous sweeps, Death Ray Mark IX |
+| Vox | Claim Vee Tower | Cable/hypnosis control; persistent Shok.wav companion; glitch dash; media blackout |
+| Sir Pentious | Claim Weapons Sector | Frank + two Egg Boiz formation AI, artillery volleys, Death Ray Mark IX |
+| Carmilla Carmine | Claim Weapons Sector | Angelic-steel ballet, anti-exorcist bonus, extra air jump, ribbon dance and poise counter |
+| Zestial | Reach 600 Overlord Power | Four-armed elder-spider fear control, emerald conjuration, cloak barrier and spectral finishers |
 | Lucifer | Survive the Border | Golden fire/constructs, aerial mobility, six-wing reflector, Seraphim meteor dives |
 | Valentino | Defeat 8 Vee-district hostiles | Acid/pistol zoning, chaining smoke and poison |
 | Velvette | Reach 300 Overlord Power | Fast viral-mark rushdown and runway traversal |
@@ -127,7 +129,7 @@ hazbin-hotel-game/
 │   ├── ASSET_PIPELINE.md            # Blender → GLB/FBX → playable rig + modular props
 │   ├── UNITY_UE5_PORTING.md         # Component hierarchies, Blueprint/state graphs, settings
 │   └── LEVELS_AND_COMBAT.md         # World layout, encounter tables, frame/action contracts
-├── scripts/verify/                  # Reproducible Chromium progression, kit, UI, and GLB tests
+├── scripts/verify/                  # Reproducible Chromium progression, combat, UI, GLB, and rig tests
 └── src/
     ├── main.tsx                     # React root + self-hosted Latin font subsets
     ├── App.tsx                      # Game lifecycle and React ↔ simulation event bridge
@@ -152,12 +154,18 @@ hazbin-hotel-game/
         │   ├── CameraRig.ts         # Title, preview, and collision-aware play cameras
         │   └── AudioManager.ts      # 124 BPM synthesized cabaret score + procedural SFX buses
         ├── data/
-        │   ├── characters.ts        # 11 canon kits + 6 custom archetypes
+        │   ├── characters.ts        # 13 canon kits + companion specs + 6 custom archetypes
+        │   ├── combos.ts            # Named five-beat routes, showstoppers and branch copy
         │   ├── districts.ts         # Six district definitions and spatial lookup
         │   └── dialogue.ts          # Briefings, intros, clears, character barks
         ├── entities/
-        │   ├── CharacterFactory.ts  # Procedural modular rigs + external-resolver seam
-        │   ├── Player.ts            # Buffered combat, defense, traversal, demon, style
+        │   ├── CharacterFactory.ts  # Rig contract, procedural assembly + external-resolver seam
+        │   ├── CharacterGeometry.ts # Sculpted anatomy, faces, hair and costume forms
+        │   ├── CharacterDetails.ts  # Canon silhouettes, weapons, wings, hats and accessories
+        │   ├── CharacterFaces.ts    # Cached illustrated normal/demon facial decals
+        │   ├── CharacterAnimation.ts# Five-hit, branch, skill and locomotion choreography
+        │   ├── CompanionSystem.ts   # Shok.wav, Little Shadows, Frank & Egg Boiz AI and assists
+        │   ├── Player.ts            # Five-hit/branch combat, kits, companions, traversal, demon
         │   └── NPC.ts               # Civilians, guards, ambushers, lieutenants, exorcists
         ├── rendering/
         │   ├── CelMaterial.ts       # 3-band cel/rim/fog + skinned/morphed masked ink hull
@@ -212,7 +220,7 @@ hazbin-hotel-game/
 }
 ```
 
-Claimed districts reconcile tower and guard state on startup; claimed districts stop hostile guard aggro and display gold beacons.
+Claimed districts reconcile tower and guard state on startup; claimed districts stop hostile guard aggro and display gold beacons. Loading or claiming also reconciles every earned briefing, district, contract, Power, combo and Vee-kill unlock, so older v1 saves immediately receive Carmilla and Zestial when their milestones are already met.
 
 ---
 
@@ -220,7 +228,7 @@ Claimed districts reconcile tower and guard state on startup; claimed districts 
 
 The hybrid look is deliberate: **crimson, foggy, emissive UE-inspired environments** behind **clean Unity-inspired three-band cel characters** with violet/magenta shadows, warm rim light, and resolution-stable inverted-hull ink.
 
-The procedural presentation pass adds curved illustrated face decals with separate Full Demon eyes, woven/pinstripe/scale fabric maps, tapered hair and horns, layered costume construction, distinct accessories, soft altitude-aware contact shadows, subtle coat/cable/wing secondary motion, and same-pivot static mesh batching. Streets add seeded asphalt grain/cracks, wet neon reflections, crosswalks, manholes, posters, festoon cables, steam, and district-specific props; relay shields use an animated Fresnel/grid shader. Cinema bloom is tuned to **0.62 strength / 0.45 radius / 0.92 threshold** so neon retains mullions and facade detail.
+The character/animation expansion adds articulated elbows and knees, character-specific five-hit/branch silhouettes, wrist-stabilized guns and weapon grips, persistent companion formations, and bespoke Carmilla/Zestial anatomy and demon layers. The procedural presentation pass adds curved illustrated face decals with separate Full Demon eyes, woven/pinstripe/scale fabric maps, tapered hair and horns, layered costume construction, distinct accessories, soft altitude-aware contact shadows, subtle coat/cable/wing secondary motion, and same-pivot static mesh batching. Streets add seeded asphalt grain/cracks, wet neon reflections, crosswalks, manholes, posters, festoon cables, steam, and district-specific props; relay shields use an animated Fresnel/grid shader. Cinema bloom is tuned to **0.62 strength / 0.45 radius / 0.92 threshold** so neon retains mullions and facade detail.
 
 - Exact cel, outline, sky, pentagram moon, ash, bloom, grade, and color-space equations: **[docs/RENDERING.md](docs/RENDERING.md)**.
 - Step-by-step Blender/DCC export, socket naming, clip contract, GLB/FBX registration, eyes/teeth masking, modular skins, validation, and troubleshooting: **[docs/ASSET_PIPELINE.md](docs/ASSET_PIPELINE.md)**.
@@ -253,15 +261,9 @@ Validated in this workspace:
 - `npm run typecheck` — passes with strict unused/type checks.
 - `npm run build` — production Vite bundle succeeds.
 - Headless Chromium/WebGL2 — title, roster, creator, Hotel HUD, combat, map, and shader compilation checked without page/shader errors.
-- `npm run verify` — **80 checks total**, with zero page/console/shader errors:
-  - **45 progression assertions:** briefing, touch interaction, all four relay chains, six-wave Border survival, all eleven free canon unlocks, Full Demon activation for every canon kit, upgrades, persistence, pause-roster restoration, death, and Hotel respawn.
-  - **14 mechanics/UI checks:** custom-contract Power, Vox’s two drones, projectile cap/cleanup, Rosie’s early perfect counter, Velvette hit-stop, Angel’s once-per-string finisher, NPC outlines, creator CTA/deployment, and keyboard mute.
-  - **10 generated-rig checks:** skinned/morphed GLB + rigid socket prop, all 14 clips, cel/ink conversion, Full Demon morph, normalized one-shot scrubbing/replay reset, looping time scale, and exact `SOCKET_Trail` world origin.
-  - **11 visual-rig/polish checks:** all 11 canon rigs in normal/Full Demon combat and traversal poses, 24 pairwise creator builds covering every option, six NPC archetypes, demon-eye visibility, batching budgets, exact post-disposal GPU geometry/texture counts, 36 live character swaps, all streamed districts and four relay shield shaders.
-- Earlier real-input combat simulation — Alastor’s four-hit string + signature dealt damage (guard **84 → 25 HP**) and Full Demon activated.
-
-Hardware 60 fps is a target for the reference renderer/port, not a claim measured under software SwiftShader. See the performance and port budgets in the docs before shipping a native production build.
-
-## Legal and content notes
-
-The dialogue preserves the setting’s theatrical, darkly comedic, musically flavored, adult tone without reproducing episode scripts or voice performances. All music and sound effects are synthesized at runtime. Keep any distributed fan build free, clearly unofficial, and compliant with the rights holders’ current fan-work guidance.
+- `npm run verify` — **117 checks total**, with zero page/console/shader errors:
+  - **45 progression assertions:** briefing, all four relay chains, six-wave Border survival, all thirteen free canon unlocks (including Carmilla and Zestial), legacy-save milestone reconciliation, all 13 Full Demon forms, upgrades, persistence, pause-roster restoration, death, and Hotel respawn.
+  - **14 mechanics/UI checks:** custom-contract Power, projectile cap/cleanup, Rosie’s early perfect counter, Velvette hit-stop, Angel’s once-per-string follow-up, NPC outlines, creator CTA/deployment, keyboard mute, and companion HUD state.
+  - **31 combat-expansion assertions:** named five-beat data, real buffered input/contact frames and exact damage, all three active/recovery heavy branches and J-resume points, Carmilla/Zestial kits and passives, autonomous companion damage/AI states, synchronized fifth-hit recalls, outline propagation/disposal, companion HUD, and all 14 roster cards.
+  - **14 generated-rig checks:** skinned/morphed GLB + rigid socket prop, all 16 required semantic clips, cel/ink conversion, Full Demon morph, zero-based runtime to one-based DCC clip mapping, `Light5`/`Branch1–3` scrubbing, genuine legacy-GLB fallbacks, replay reset, and exact trail sockets in idle and combat poses.
+  - **13 visual-rig/polish checks:** all 13 canon rigs in normal/Full Demon poses, eight distinct route/branch signatures per playable rig, articulated elbow/knee chains, 24 creator combinations, six NPC archetypes, mesh/ink budgets, exact standalone and live GPU memory stability across 42 swaps (nine with companions), streamed districts, and four relay shield shaders.

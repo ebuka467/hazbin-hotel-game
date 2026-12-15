@@ -84,7 +84,7 @@ export const DISTRICTS: Record<DistrictId, DistrictDefinition> = {
     towerName: 'Carmine Foundry Control',
     lieutenant: 'Briggs, Steel Broker',
     reward: { souls: 240, power: 160 },
-    unlocks: ['pentious'],
+    unlocks: ['pentious', 'carmilla'],
     headlines: ['Unlicensed weapons demonstration levels three city blocks.'],
   },
   border: {

@@ -25,12 +25,14 @@ const mesh=new THREE.SkinnedMesh(geo,mat); mesh.name='Body'; mesh.morphTargetDic
 scene.add(root,mesh); mesh.bind(new THREE.Skeleton([root,spine,head]));
 const demon=new THREE.Mesh(new THREE.ConeGeometry(.2,.5,8),new THREE.MeshStandardMaterial({color:'#72ff99'})); demon.name='DemonCrown'; demon.position.set(0,2.5,0); scene.add(demon);
 const times=[0,.5,1], values=[0,0,0,1, 0,0,.12,.99, 0,0,0,1];
-const names=['Idle','Run','Sprint','Fall','Light1','Light2','Light3','Light4','Heavy','Skill','Defense','Ultimate','Hurt','Dead'];
+const names=['Idle','Run','Sprint','Fall','Light1','Light2','Light3','Light4','Light5','Branch1','Branch2','Branch3','Heavy','Skill','Defense','Ultimate','Hurt','Dead'];
 const clips=names.map(name=>new THREE.AnimationClip(name,1,[new THREE.QuaternionKeyframeTrack('Spine.quaternion',times,values)]));
 const out=await new GLTFExporter().parseAsync(scene,{binary:true,animations:clips});
 const outDir = resolve(process.argv[2] ?? '.arena');
 mkdirSync(outDir, { recursive: true });
 writeFileSync(join(outDir, 'test-rig.glb'),Buffer.from(out));
+const legacyOut=await new GLTFExporter().parseAsync(scene,{binary:true,animations:clips.filter(clip=>!['Light5','Branch1','Branch2','Branch3'].includes(clip.name))});
+writeFileSync(join(outDir, 'test-rig-legacy.glb'),Buffer.from(legacyOut));
 const prop=new THREE.Mesh(new THREE.ConeGeometry(.12,.5,8),new THREE.MeshStandardMaterial({color:'#e8ba69'})); prop.name='Horn';
 const propOut=await new GLTFExporter().parseAsync(prop,{binary:true}); writeFileSync(join(outDir, 'test-prop.glb'),Buffer.from(propOut));
 console.log('exported',out.byteLength,propOut.byteLength);

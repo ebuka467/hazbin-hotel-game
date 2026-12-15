@@ -2,6 +2,7 @@ import { useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } fr
 import { Flame, Gauge, Gem, Map, Navigation, Shield, Swords, Wind, Zap } from 'lucide-react';
 import type { Game } from '../game/Game';
 import { getCharacter } from '../game/data/characters';
+import { getComboRoute } from '../game/data/combos';
 import { DISTRICTS } from '../game/data/districts';
 import type { ActionName, GameSnapshot } from '../game/types';
 import { CharacterPortrait, PentagramMark } from './CharacterPortrait';
@@ -64,6 +65,7 @@ function Minimap({ snapshot }: { snapshot: GameSnapshot }) {
 export function HUD({ game, snapshot, dimmed = false, bark }: HUDProps) {
   const save = game.store.data;
   const character = getCharacter(snapshot.characterId, save.custom);
+  const comboRoute = getComboRoute(snapshot.characterId);
   const district = DISTRICTS[snapshot.districtId];
   const claimed = snapshot.claimed.includes(snapshot.districtId);
   const healthPercent = Math.max(0, snapshot.health / snapshot.maxHealth * 100);
@@ -131,9 +133,28 @@ export function HUD({ game, snapshot, dimmed = false, bark }: HUDProps) {
         <small className="best-combo">PERSONAL BEST // {snapshot.bestCombo} HITS</small>
       </div>
 
+      {!dimmed && (
+        <div className={`combat-readout ${snapshot.combat.comboStep >= 0 ? 'chaining' : ''}`}>
+          <div className="move-readout">
+            <small>{snapshot.combat.action.startsWith('light') ? 'CURRENT BEAT' : snapshot.combat.comboWindow ? 'COMBO ROUTE OPEN' : character.light.name}</small>
+            <strong>{snapshot.combat.moveName}</strong>
+            <div className="combo-pips" aria-label={`Combo step ${snapshot.combat.comboStep + 1} of 5`}>
+              {comboRoute.moves.map((move, index) => <i key={move} title={`${index + 1}. ${move}`} className={index <= snapshot.combat.comboStep ? 'active' : index === 4 ? 'finisher' : ''} />)}
+            </div>
+          </div>
+          {snapshot.combat.branchReady && <span className="branch-ready"><kbd>K</kbd> {comboRoute.branch.name}</span>}
+          {snapshot.combat.companion && <div className="companion-readout" data-state={snapshot.combat.companion.state}>
+            <span>SOUL CONTRACT // ×{snapshot.combat.companion.count} · {snapshot.combat.companion.attacks} ASSISTS</span>
+            <strong>{snapshot.combat.companion.name}</strong>
+            <small>{snapshot.combat.companion.status}</small>
+            <div className="companion-cooldown"><i style={{ width: `${(1 - snapshot.combat.companion.cooldown / Math.max(0.01, snapshot.combat.companion.cooldownMax)) * 100}%` }} /></div>
+          </div>}
+        </div>
+      )}
+
       <div className="ability-dock">
         <AbilitySlot input="Q" label={character.defense.name} icon={<Shield size={22} />} cooldown={snapshot.defenseCooldown} maxCooldown={snapshot.defenseCooldownMax} onTrigger={() => game.triggerAction('defense')} />
-        <AbilitySlot input="J" label="4-HIT COMBO" icon={<Swords size={23} />} onTrigger={() => game.triggerAction('light')} />
+        <AbilitySlot input="J" label="5-HIT COMBO" icon={<Swords size={23} />} onTrigger={() => game.triggerAction('light')} />
         <AbilitySlot input="K" label="LAUNCHER" icon={<Flame size={22} />} onTrigger={() => game.triggerAction('heavy')} />
         <AbilitySlot input="E" label={character.skill.name} icon={<Zap size={25} />} cooldown={snapshot.skillCooldown} maxCooldown={snapshot.skillCooldownMax} active={snapshot.skillCooldown <= 0} onTrigger={() => game.triggerAction('skill')} />
         <AbilitySlot input="⇧" label="TRAVERSAL" icon={<Wind size={23} />} onTrigger={() => game.triggerAction('jump')} />

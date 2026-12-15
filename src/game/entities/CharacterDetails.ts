@@ -25,6 +25,7 @@ import {
   type Material,
 } from 'three';
 import type { CharacterRig } from './CharacterFactory';
+import { createShoeGeometry } from './CharacterGeometry';
 import type { CharacterDefinition, CustomCharacterConfig } from '../types';
 
 export interface CharacterDimensions {
@@ -127,12 +128,13 @@ function addCostumeFoundation(rig: CharacterRig, definition: CharacterDefinition
   const dark = rig.material('#1b1320', '#b54a72');
   const metal = rig.material('#d6a85c', '#ffe2a0', '#8a4d14', 0.1);
   const skin = rig.material(colors.skin, '#ffc2c5');
-  rig.part(new CylinderGeometry(0.13, 0.16, 0.34, 12), id === 'vox' ? dark : skin, rig.torsoPivot, {
-    position: [0, d.torsoHeight + 0.09, 0], ink: 1.4,
+  const longNeck = id === 'carmilla' || id === 'zestial';
+  rig.part(new CylinderGeometry(longNeck ? 0.095 : 0.115, longNeck ? 0.12 : 0.15, longNeck ? 0.52 : 0.4, 10), id === 'vox' ? dark : skin, rig.torsoPivot, {
+    position: [0, d.torsoHeight + (longNeck ? 0.19 : 0.12), 0], ink: 1.4,
   });
   // Tailored waistcoat, pointed shirt collar, buttons, welt pocket and square.
   const vestMaterial = id === 'charlie' || id === 'vox' ? dark : rig.material(colors.secondary, colors.glow);
-  if (!['angel', 'vaggie'].includes(id)) {
+  if (!['angel', 'vaggie', 'carmilla', 'zestial'].includes(id)) {
     rig.part(polygon([[-0.255, d.torsoHeight * 0.79], [-0.19, d.torsoHeight * 0.18], [0, d.torsoHeight * 0.08], [0.19, d.torsoHeight * 0.18], [0.255, d.torsoHeight * 0.79], [0, d.torsoHeight * 0.61]]), vestMaterial, rig.torsoPivot, {
       position: [0, 0, 0.292], outline: false,
     });
@@ -142,41 +144,46 @@ function addCostumeFoundation(rig: CharacterRig, definition: CharacterDefinition
       });
     }
   }
-  for (const side of [-1, 1]) {
+  if (!['carmilla', 'zestial'].includes(id)) for (const side of [-1, 1]) {
     rig.part(polygon([[0, 0], [side * 0.18, 0.12], [side * 0.11, -0.15]]), ivory, rig.torsoPivot, {
       position: [0, d.torsoHeight * 0.88, 0.322], outline: false,
     });
   }
-  rig.part(polygon([[-0.29, 0], [-0.17, 0], [-0.18, 0.09], [-0.23, 0.055], [-0.27, 0.105]]), id === 'lucifer' ? metal : rig.material(colors.accent, colors.glow), rig.torsoPivot, {
+  if (!['carmilla', 'zestial'].includes(id)) rig.part(polygon([[-0.29, 0], [-0.17, 0], [-0.18, 0.09], [-0.23, 0.055], [-0.27, 0.105]]), id === 'lucifer' ? metal : rig.material(colors.accent, colors.glow), rig.torsoPivot, {
     position: [0, d.torsoHeight * 0.66, 0.315], outline: false,
   });
-  bow(rig, rig.torsoPivot, d.torsoHeight * 0.9, 0.345, id === 'charlie' || id === 'husk' ? dark : rig.material(colors.accent, colors.glow), id === 'husk' ? 0.85 : 1);
+  if (!['carmilla', 'zestial'].includes(id)) bow(rig, rig.torsoPivot, d.torsoHeight * 0.9, 0.345, id === 'charlie' || id === 'husk' ? dark : rig.material(colors.accent, colors.glow), id === 'husk' ? 0.85 : 1);
 
-  for (const [arm, side] of [[rig.leftArm, -1], [rig.rightArm, 1], ...rig.extraArms.map((arm, index) => [arm, index % 2 ? 1 : -1] as const)] as const) {
-    rig.part(new CylinderGeometry(0.105, 0.098, 0.13, 10), id === 'alastor' ? dark : ivory, arm, {
-      position: [0, -d.armLength * 0.79, 0], outline: false,
+  const armPairs = [
+    [rig.leftElbow, -1], [rig.rightElbow, 1],
+    ...rig.extraElbows.map((elbow, index) => [elbow, index % 2 ? 1 : -1] as const),
+  ] as const;
+  for (const [elbow, side] of armPairs) {
+    if (id !== 'carmilla') rig.part(new CylinderGeometry(0.088, 0.082, 0.13, 8), id === 'alastor' ? dark : ivory, elbow, {
+      position: [0, -d.armLength * 0.31, 0], outline: false,
     });
-    const fingerMaterial = id === 'alastor' || id === 'vox' ? dark : skin;
+    const fingerMaterial = ['alastor', 'vox', 'zestial'].includes(id) ? dark : skin;
     for (let finger = -1; finger <= 1; finger += 1) {
-      rig.part(new CapsuleGeometry(0.022, 0.095 + (finger === 0 ? 0.025 : 0), 3, 6), fingerMaterial, arm, {
-        position: [finger * 0.048, -d.armLength * 1.015, 0.035], rotation: [0.08, 0, finger * -0.08], outline: false,
+      rig.part(new CylinderGeometry(0.014, 0.021, 0.13 + (finger === 0 ? 0.025 : 0), 6), fingerMaterial, elbow, {
+        position: [finger * 0.043, -d.armLength * 0.535, 0.035], rotation: [0.08, 0, finger * -0.08], outline: false,
       });
-      if (['alastor', 'vox', 'valentino'].includes(id)) {
-        rig.part(new ConeGeometry(0.018, 0.075, 5), id === 'vox' ? rig.glow(colors.glow, 1.25) : metal, arm, {
-          position: [finger * 0.048, -d.armLength * 1.09, 0.04], rotation: [0, 0, Math.PI], outline: false,
+      if (['alastor', 'vox', 'valentino', 'carmilla', 'zestial'].includes(id)) {
+        rig.part(new ConeGeometry(0.017, id === 'carmilla' ? 0.11 : 0.075, 5), id === 'vox' || id === 'zestial' ? rig.glow(colors.glow, 1.1) : id === 'carmilla' ? dark : metal, elbow, {
+          position: [finger * 0.043, -d.armLength * (id === 'carmilla' ? 0.625 : 0.61), 0.04], rotation: [0, 0, Math.PI], outline: false,
         });
       }
     }
-    rig.part(new CapsuleGeometry(0.027, 0.085, 3, 6), fingerMaterial, arm, {
-      position: [side * -0.095, -d.armLength * 0.94, 0.055], rotation: [0.35, 0, side * 0.65], outline: false,
+    rig.part(new CylinderGeometry(0.018, 0.025, 0.11, 6), fingerMaterial, elbow, {
+      position: [side * -0.082, -d.armLength * 0.46, 0.055], rotation: [0.35, 0, side * 0.65], outline: false,
     });
   }
-  for (const leg of [rig.leftLeg, rig.rightLeg]) {
-    rig.part(new BoxGeometry(0.235, 0.035, 0.45), id === 'charlie' || id === 'alastor' ? rig.material('#a51f38') : dark, leg, {
-      position: [0, -d.legLength - 0.135, 0.1], outline: false,
+  for (const knee of [rig.leftKnee, rig.rightKnee]) {
+    const lower = d.legLength * 0.5;
+    rig.part(new BoxGeometry(0.2, 0.028, 0.43), id === 'carmilla' ? ivory : id === 'charlie' || id === 'alastor' ? rig.material('#a51f38') : dark, knee, {
+      position: [0, -lower - 0.125, 0.1], outline: false,
     });
-    rig.part(new SphereGeometry(0.12, 12, 8), dark, leg, {
-      position: [0, -d.legLength - 0.035, 0.245], scale: [0.88, 0.52, 1.25], outline: false,
+    if (id !== 'carmilla') rig.part(new SphereGeometry(0.1, 10, 7), dark, knee, {
+      position: [0, -lower - 0.03, 0.235], scale: [0.72, 0.45, 1.2], outline: false,
     });
   }
 }
@@ -246,21 +253,20 @@ function addCharacterSpecifics(rig: CharacterRig, definition: CharacterDefinitio
     });
     rig.part(new CylinderGeometry(0.27, 0.46, d.legLength * 0.58, 18), cloth, rig.hips, { position: [0, 0.08, 0], scale: [1, 1, 0.8], ink: 1.8 });
     rig.part(new TorusGeometry(0.29, 0.035, 6, 24), accent, rig.torsoPivot, { position: [0, d.torsoHeight * 0.2, 0], rotation: [Math.PI / 2, 0, 0], scale: [1, 0.72, 1], outline: false });
-    for (const leg of [rig.leftLeg, rig.rightLeg]) {
-      rig.part(new CylinderGeometry(0.115, 0.105, d.legLength * 0.62, 10), dark, leg, { position: [0, -d.legLength * 0.7, 0], outline: false });
-      rig.part(new BoxGeometry(0.06, 0.2, 0.09), dark, leg, { position: [0, -d.legLength - 0.17, -0.08], outline: false });
+    for (const knee of [rig.leftKnee, rig.rightKnee]) {
+      rig.part(new CylinderGeometry(0.105, 0.09, d.legLength * 0.46, 8), dark, knee, { position: [0, -d.legLength * 0.23, 0], outline: false });
+      rig.part(new BoxGeometry(0.05, 0.2, 0.08), dark, knee, { position: [0, -d.legLength * 0.5 - 0.16, -0.08], outline: false });
     }
   }
   if (id === 'angel') {
     const stripe = rig.material('#dd5c8d', colors.glow);
     rig.part(new CylinderGeometry(0.3, 0.31, 0.36, 12), dark, rig.hips, { position: [0, -0.05, 0], scale: [1, 1, 0.75], ink: 1.5 });
-    for (const arm of [rig.leftArm, rig.rightArm, ...rig.extraArms]) {
-      for (const y of [-0.28, -0.52]) rig.part(new TorusGeometry(0.094, 0.025, 5, 12), stripe, arm, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
-    }
-    for (const leg of [rig.leftLeg, rig.rightLeg]) {
-      rig.part(new CylinderGeometry(0.112, 0.1, d.legLength * 0.72, 10), dark, leg, { position: [0, -d.legLength * 0.64, 0], outline: false });
-      for (const y of [-0.38, -0.55]) rig.part(new TorusGeometry(0.113, 0.022, 5, 12), stripe, leg, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
-      rig.part(new BoxGeometry(0.055, 0.24, 0.075), accent, leg, { position: [0, -d.legLength - 0.18, -0.09], outline: false });
+    for (const arm of [rig.leftArm, rig.rightArm, ...rig.extraArms]) rig.part(new TorusGeometry(0.095, 0.022, 5, 12), stripe, arm, { position: [0, -0.28, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+    for (const elbow of [rig.leftElbow, rig.rightElbow, ...rig.extraElbows]) rig.part(new TorusGeometry(0.078, 0.022, 5, 12), stripe, elbow, { position: [0, -0.22, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+    for (const knee of [rig.leftKnee, rig.rightKnee]) {
+      rig.part(new CylinderGeometry(0.105, 0.088, d.legLength * 0.46, 8), dark, knee, { position: [0, -d.legLength * 0.23, 0], outline: false });
+      for (const y of [-0.18, -0.36]) rig.part(new TorusGeometry(0.102, 0.02, 5, 12), stripe, knee, { position: [0, y, 0], rotation: [Math.PI / 2, 0, 0], outline: false });
+      rig.part(new BoxGeometry(0.05, 0.24, 0.07), accent, knee, { position: [0, -d.legLength * 0.5 - 0.17, -0.09], outline: false });
     }
   }
   if (id === 'rosie' || id === 'velvette') {
@@ -391,10 +397,128 @@ function addUniqueDemonDetails(rig: CharacterRig, definition: CharacterDefinitio
   }
 }
 
+function addOverlordSpecifics(rig: CharacterRig, definition: CharacterDefinition, d: CharacterDimensions): void {
+  const { id, colors } = definition;
+  if (id === 'carmilla') {
+    const ivory = rig.material('#f2ede7', colors.glow, '#fff2e8', 0.12);
+    const black = rig.material('#19171e', '#b63c58');
+    const carmine = rig.material('#a82542', '#ff7181');
+    const hair = rig.material(colors.hair, colors.glow);
+    const streak = rig.material('#77717b', colors.glow);
+    // Off-the-shoulder bodice, white front seam and spiked swan skirt with red lining.
+    rig.part(polygon([[-0.075, d.torsoHeight * 0.86], [-0.055, d.torsoHeight * 0.18], [0.055, d.torsoHeight * 0.18], [0.075, d.torsoHeight * 0.86]]), ivory, rig.torsoPivot, { position: [0, 0, 0.29], outline: false });
+    for (const y of [0.7, 0.79]) rig.part(new SphereGeometry(0.026, 8, 6), ivory, rig.torsoPivot, { position: [-0.16, d.torsoHeight * y, 0.3], scale: [1, 1, 0.4], outline: false });
+    rig.part(new TorusGeometry(0.36, 0.035, 6, 24, Math.PI), ivory, rig.torsoPivot, { position: [0, d.torsoHeight * 0.88, 0.05], rotation: [Math.PI / 2, 0, 0], scale: [1, 0.74, 1], outline: false });
+    rig.part(new CylinderGeometry(0.28, 0.51, 0.48, 14, 1, true), black, rig.hips, { position: [0, -0.06, 0], scale: [1, 1, 0.78], ink: 1.7 });
+    rig.part(new CylinderGeometry(0.49, 0.53, 0.11, 14), carmine, rig.hips, { position: [0, -0.28, 0], scale: [1, 1, 0.78], outline: false });
+    for (let i = 0; i < 14; i += 1) {
+      const angle = i / 14 * Math.PI * 2;
+      rig.part(new ConeGeometry(0.105, 0.27, 4), ivory, rig.hips, { position: [Math.cos(angle) * 0.47, -0.36, Math.sin(angle) * 0.37], rotation: [0, -angle, Math.PI], outline: false });
+    }
+    // Opera gloves and luminous angelic-steel pointe ribbons.
+    for (const elbow of [rig.leftElbow, rig.rightElbow]) {
+      rig.part(new CylinderGeometry(0.078, 0.055, d.armLength * 0.46, 8), ivory, elbow, { position: [0, -d.armLength * 0.23, 0], outline: false });
+    }
+    for (const [leg, knee] of [[rig.leftLeg, rig.leftKnee], [rig.rightLeg, rig.rightKnee]] as const) {
+      for (let i = 0; i < 6; i += 1) {
+        rig.part(new TorusGeometry(0.096 - i * 0.006, 0.0065, 5, 14), ivory, knee, { position: [0, -0.05 - i * 0.115, 0], rotation: [Math.PI / 2, 0, i * 0.35], outline: false });
+      }
+      const lace = new CatmullRomCurve3([new Vector3(-0.07, -0.08, 0.07), new Vector3(0.075, -0.28, 0.07), new Vector3(-0.055, -0.53, 0.06)]);
+      rig.part(new TubeGeometry(lace, 10, 0.007, 5, false), ivory, knee, { outline: false });
+      rig.part(new ConeGeometry(0.026, 0.34, 4), rig.glow('#fff5e9', 1.35), knee, { position: [0, -d.legLength * 0.5 - 0.21, 0.41], rotation: [0, 0, Math.PI], outline: false });
+      rig.part(createShoeGeometry(0.075, 0.07, 0.47, true), rig.glow('#fff0e5', 1.15, 0.72), knee, { position: [0, -d.legLength * 0.5 - 0.055, 0.115], outline: false });
+      leg.rotation.z = 0;
+    }
+    // Hair tied into two tall beehive horns, with a dark streak and black ribbons.
+    rig.part(new TorusGeometry(0.3, 0.025, 6, 24), black, rig.headPivot, { position: [0, 0.22, -0.01], rotation: [Math.PI / 2, 0, 0], scale: [1, 0.8, 1], outline: false });
+    for (const side of [-1, 1]) {
+      const curve = new CatmullRomCurve3([new Vector3(side * 0.17, 0.24, -0.06), new Vector3(side * 0.35, 0.55, -0.08), new Vector3(side * 0.32, 0.89, -0.04), new Vector3(side * 0.21, 1.08, 0)]);
+      rig.part(taperedTube(curve, 0.19, 18, 9), hair, rig.headPivot, { ink: 1.7 });
+      const frontStreak = new CatmullRomCurve3([new Vector3(side * 0.15, 0.25, 0.1), new Vector3(side * 0.27, 0.55, 0.08), new Vector3(side * 0.25, 0.82, 0.04)]);
+      rig.part(taperedTube(frontStreak, 0.045, 12, 6), streak, rig.headPivot, { outline: false });
+      for (const y of [0.31, 0.58]) rig.part(new TorusGeometry(0.145 - y * 0.06, 0.018, 5, 16), black, rig.headPivot, { position: [side * (y > 0.4 ? 0.32 : 0.21), y, -0.06], rotation: [Math.PI / 2, 0, side * 0.2], outline: false });
+      rig.part(new TorusGeometry(0.065, 0.012, 6, 18), black, rig.headPivot, { position: [side * 0.29, -0.13, 0.03], outline: false });
+      lock(rig, rig.headPivot, [new Vector3(side * 0.25, 0.12, -0.12), new Vector3(side * 0.31, -0.38, -0.14), new Vector3(side * 0.22, -0.75, -0.08)], 0.065, hair);
+    }
+    // Loose calf-length hair and swan-like energy ribbons in Full Demon form.
+    const looseHair = new Group(); rig.demonGroup.add(looseHair);
+    for (let i = -3; i <= 3; i += 1) {
+      const x = i * 0.1;
+      lock(rig, looseHair, [new Vector3(x, rig.height - 0.55, -0.2), new Vector3(x * 1.8, rig.height * 0.58, -0.4), new Vector3(x * 2.2 + 0.15, 0.42 + Math.abs(i) * 0.08, -0.26)], 0.105, hair);
+    }
+    rig.registerSway(looseHair, 'x', 0.035, 0.5);
+    for (let i = 0; i < 2; i += 1) {
+      const ribbon = rig.part(new TorusGeometry(1.15 + i * 0.28, 0.022, 6, 48, Math.PI * 1.55), rig.glow(i ? '#ff506c' : '#fff0e8', 1.3, 0.72), rig.demonGroup, { position: [0, d.hipsY + 0.8, -0.35], rotation: [0.2, i * 0.7, i ? -0.5 : 0.5], outline: false });
+      ribbon.userData.spin = i ? -0.35 : 0.28;
+    }
+  } else if (id === 'zestial') {
+    const cloakMat = rig.material('#111713', colors.glow);
+    cloakMat.side = DoubleSide;
+    const lining = rig.material('#294b2e', colors.glow, '#4f8a43', 0.08);
+    lining.side = DoubleSide;
+    const lime = rig.glow(colors.glow, 1.2);
+    const cloak = new Group();
+    cloak.position.set(0, d.torsoHeight * 0.86, -0.2);
+    cloak.userData.baseScale = 1;
+    cloak.userData.demonScale = [1.35, 1.04, 1.1];
+    rig.torsoPivot.add(cloak);
+    rig.normalWings = cloak;
+    const watchingEyes = new Group(); watchingEyes.visible = false; cloak.add(watchingEyes); rig.demonOverlays.push(watchingEyes);
+    for (const side of [-1, 1]) {
+      const wing = new Group(); cloak.add(wing);
+      const points: [number, number][] = [[0, 0.15], [side * 0.52, 0.05], [side * 1.12, -0.62], [side * 0.96, -1.92], [side * 0.42, -2.48], [0, -1.92]];
+      rig.part(polygon(points), cloakMat, wing, { ink: 1.8 });
+      rig.part(polygon(points), lining, wing, { position: [0, -0.06, 0.018], scale: [0.86, 0.91, 1], outline: false });
+      const hub = new Vector3(side * 0.1, -0.25, 0.035);
+      for (const [x, y] of [[0.88, -0.62], [0.78, -1.32], [0.4, -2.15], [0.08, -1.72]]) {
+        rig.segment(wing, hub, new Vector3(side * x, y, 0.035), 0.012, lime, false);
+      }
+      for (let ring = 1; ring <= 3; ring += 1) {
+        const k = ring / 3;
+        const a = new Vector3(side * 0.88 * k, -0.62 * k - 0.25 * (1 - k), 0.036);
+        const b = new Vector3(side * 0.4 * k, -2.15 * k - 0.25 * (1 - k), 0.036);
+        rig.segment(wing, a, b, 0.009, lime, false);
+      }
+      for (let i = 0; i < 4; i += 1) {
+        rig.part(new SphereGeometry(0.055, 8, 6), rig.glow('#ff3d4d', 1.5), watchingEyes, { position: [side * (0.36 + (i % 2) * 0.3), -0.55 - Math.floor(i / 2) * 0.72 - (i % 2) * 0.18, 0.06], scale: [1.35, 0.55, 0.25], outline: false });
+      }
+      rig.registerSway(wing, 'y', 0.055, side);
+    }
+    // Lime-striped spider crest on the front of the cloak.
+    const spider = new Group(); spider.position.set(0, d.torsoHeight * 0.58, 0.255); rig.torsoPivot.add(spider);
+    rig.part(new SphereGeometry(0.105, 10, 8), cloakMat, spider, { scale: [0.85, 1.25, 0.35], outline: false });
+    rig.part(new SphereGeometry(0.065, 8, 6), lime, spider, { position: [0, 0.13, 0.01], scale: [1, 0.8, 0.3], outline: false });
+    for (const side of [-1, 1]) for (let i = 0; i < 4; i += 1) {
+      const y = 0.09 - i * 0.065;
+      rig.segment(spider, new Vector3(side * 0.05, y, 0), new Vector3(side * (0.2 + i * 0.018), y + (1.5 - i) * 0.07, 0), 0.014, lime, false);
+      rig.segment(spider, new Vector3(side * (0.2 + i * 0.018), y + (1.5 - i) * 0.07, 0), new Vector3(side * (0.29 + i * 0.02), y - 0.06, 0), 0.011, lime, false);
+    }
+    // A conjurable cup and saucer for idle/defense personality animation.
+    const tea = new Group(); tea.position.set(0, -d.armLength * 0.52, 0.18); rig.leftElbow.add(tea); tea.visible = false; rig.idleProp = tea;
+    const porcelain = rig.material('#dce6cf', colors.glow);
+    rig.part(new CylinderGeometry(0.085, 0.06, 0.12, 12, 1, true), porcelain, tea, { outline: false });
+    rig.part(new CylinderGeometry(0.13, 0.13, 0.018, 16), porcelain, tea, { position: [0, -0.07, 0], outline: false });
+    rig.part(new TorusGeometry(0.048, 0.012, 5, 12, Math.PI * 1.6), porcelain, tea, { position: [0.08, 0, 0], rotation: [0, 0, -0.8], outline: false });
+    rig.part(new CylinderGeometry(0.071, 0.071, 0.008, 12), lime, tea, { position: [0, 0.055, 0], outline: false });
+    // Elder spider limbs unfurl behind him in Full Demon form.
+    for (const side of [-1, 1]) for (let tier = 0; tier < 2; tier += 1) {
+      const curve = new CatmullRomCurve3([
+        new Vector3(side * 0.2, 2.1 - tier * 0.4, -0.3),
+        new Vector3(side * (1.2 + tier * 0.25), 2.8 - tier * 0.35, -0.5),
+        new Vector3(side * (2.05 + tier * 0.25), 2.1 - tier * 0.75, -0.1),
+        new Vector3(side * (1.65 + tier * 0.2), 0.65 + tier * 0.3, 0.2),
+      ]);
+      rig.part(taperedTube(curve, 0.09, 22, 7), cloakMat, rig.demonGroup, { ink: 1.6 });
+      rig.part(new SphereGeometry(0.055, 8, 6), lime, rig.demonGroup, { position: [side * (1.2 + tier * 0.25), 2.8 - tier * 0.35, -0.48], outline: false });
+    }
+  }
+}
+
 export function addCharacterDetails(rig: CharacterRig, definition: CharacterDefinition, dimensions: CharacterDimensions, custom?: CustomCharacterConfig): void {
   addCostumeFoundation(rig, definition, dimensions);
   if (definition.id !== 'vox' && custom?.archetype !== 'tv') addHairAndHeadDetails(rig, definition);
   addCharacterSpecifics(rig, definition, dimensions, custom);
+  addOverlordSpecifics(rig, definition, dimensions);
   addDemonHalo(rig, definition, dimensions);
   addUniqueDemonDetails(rig, definition, dimensions);
   // A small lapel jewel catches the key light even outside Full Demon form.

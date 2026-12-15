@@ -31,7 +31,7 @@ export const DISTRICT_CLEARS: Partial<Record<DistrictId, DialogueMessage>> = {
   downtown: { speaker: 'Alastor', characterId: 'alastor', radio: true, text: 'What a splendid broadcast! Downtown is yours—for now. Let us see whether your ambition survives better company.' },
   cannibal: { speaker: 'Rosie', characterId: 'rosie', text: 'Darling, that was deliciously decisive! The block is yours. Come by my Emporium sometime; I’ll make room for you on the roster.' },
   vee: { speaker: 'Vox', characterId: 'vox', text: 'Fine! You want the shitty district? Take it! This changes nothing about our Q4 dominance, you walking signal interruption!' },
-  carmine: { speaker: 'Vaggie', characterId: 'vaggie', text: 'Foundry’s ours. Carmilla won’t love the property damage, but she respects leverage. Try not to lick the angelic steel.' },
+  carmine: { speaker: 'Carmilla', characterId: 'carmilla', text: 'You fight with ambition, but your balance needs work. Keep the foundry intact and I may teach you how to make angelic steel dance.' },
   border: { speaker: 'Lucifer', characterId: 'lucifer', text: 'Ha! You survived Heaven’s worst customer service! That’s my kid’s hotel crew for you. Need an absurdly powerful short king on the team?' },
 };
 
@@ -46,7 +46,9 @@ export const COMBAT_BARKS: Record<CharacterId, string[]> = {
   vaggie: ['Focus. Hit. Move.', 'Not in my hotel.', 'You’re wide open!'],
   angel: ['Suck it, sweetheart!', 'Four hands, no waiting!', 'I make this look good.'],
   husk: ['Should’ve folded.', 'House wins.', 'Yeah, yeah. Jackpot.'],
-  pentious: ['Tremble before me!', 'Excellent shot, Egg Boi!', 'Completely intentional!'],
+  pentious: ['Tremble before me!', 'Excellent shot, Egg Boi!', 'Frank, thessse idiots first!'],
+  carmilla: ['Pointe. Pivot. Strike.', 'Your guard is afraid.', 'Steel remembers every step.'],
+  zestial: ['How quaint.', 'Thou art out of thy depth.', 'Behold an elder’s craft.'],
   custom: ['Read the contract.', 'This block’s mine.', 'Hell’s under new management.'],
 };
 

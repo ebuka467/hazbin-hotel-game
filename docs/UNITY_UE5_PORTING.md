@@ -13,7 +13,7 @@ For shader/node values, use [RENDERING.md](RENDERING.md). For source model/anima
 ```text
 Assets/_Hazbin/
 ├── Art/
-│   ├── Characters/{Charlie,Alastor,Lucifer,Vox,Rosie,Valentino,Velvette,Vaggie,Angel,Husk,Pentious,Custom}/
+│   ├── Characters/{Charlie,Alastor,Lucifer,Vox,Rosie,Valentino,Velvette,Vaggie,Angel,Husk,Pentious,Carmilla,Zestial,Custom}/
 │   ├── Environment/{Hotel,Downtown,Cannibal,Vee,Carmine,Border,Shared}/
 │   ├── Materials/{Characters,World,VFX}/
 │   ├── Shaders/{HazbinCel.shadergraph,HazbinInk.shader,HazbinSky.shadergraph,HazbinGrade.hlsl}
@@ -159,7 +159,7 @@ public sealed class HazbinActionClock : MonoBehaviour
 
     // Fixed-size storage: no allocations or collection mutation inside the 60 Hz tick.
     private readonly float[] bufferRemaining = new float[ActionCount];
-    private static readonly float[] LightDuration = { 0.29f, 0.30f, 0.34f, 0.47f };
+    private static readonly float[] LightDuration = { 0.29f, 0.30f, 0.34f, 0.47f, 0.58f };
 
     public float HitStopRemaining { get; private set; }
     public float CoyoteRemaining { get; private set; }
@@ -193,7 +193,7 @@ public sealed class HazbinActionClock : MonoBehaviour
 
         if (ComboStep >= 0 && !ContactFired)
         {
-            float hitTime = ActionDuration * (ComboStep == 3 ? 0.46f : 0.38f);
+            float hitTime = ActionDuration * (ComboStep >= 3 ? 0.46f : 0.38f);
             if (ActionTime >= hitTime)
             {
                 ContactFired = true;
@@ -204,7 +204,7 @@ public sealed class HazbinActionClock : MonoBehaviour
 
     public void BeginLight(int step, bool demon)
     {
-        ComboStep = Mathf.Clamp(step, 0, 3);
+        ComboStep = Mathf.Clamp(step, 0, 4);
         ActionDuration = LightDuration[ComboStep] / (demon ? 1.30f : 1f);
         ActionTime = 0f;
         ContactFired = false;
@@ -271,7 +271,7 @@ Persist contract phase and lieutenant-defeated flag if native saves can occur mi
 
 Write versioned JSON atomically: serialize to `<save>.tmp` → flush → replace `<save>.json`, retaining one `.bak`. Use `Application.persistentDataPath`. Validate ranges and merge defaults exactly like `ProgressionStore.load`.
 
-PlayMode/EditMode minimum suite: all 11 kits’ 4-hit/heavy/skill/defense/ultimate paths; buffer at 190 ms boundary; coyote at 120 ms; all relay phases; Valentino/Angel/Velvette/Husk feats; Border six waves/leave/death/retry; save migration; pause preview restoration; creator combinatorics; 30/60/120/144 Hz action-clock equivalence.
+PlayMode/EditMode minimum suite: all 13 kits’ 5-hit/3-branch/heavy/skill/defense/ultimate paths and all three companion contracts; buffer at 190 ms boundary; coyote at 120 ms; all relay phases; Valentino/Angel/Velvette/Husk feats; Border six waves/leave/death/retry; save migration; pause preview restoration; creator combinatorics; 30/60/120/144 Hz action-clock equivalence.
 
 ---
 
@@ -364,9 +364,9 @@ Use GAS on the native production port:
 | Asset / tag | Responsibility |
 |---|---|
 | `UHazbinAttributeSet` | Health, MaxHealth, Ultimate, Power, Souls, StyleScore, DamageMultiplier, CooldownRate, Lifesteal |
-| `GA_LightCombo` | Four-step combo counter, input buffer window, explicit hit-timer tasks, combo-reset window |
-| `GA_HeavyLauncher` | Contact at 44%, vertical launch 8.4 m/s (Demon 10.5), cancel window |
-| `GA_Signature_<Archetype>` | Instanced tendril/meteor/hypnosis/firework/charm/acid/viral/spear/web/card/ray behavior |
+| `GA_LightCombo` | Five-step combo counter, input buffer window, explicit hit-timer tasks, Light5 showstopper, combo-reset window |
+| `GA_HeavyLauncher` | Raw contact at 44%, vertical launch 8.4 m/s (Demon 10.5); Branch1–3 after beats 2–4 at 40% contact and 0.70 s J-resume window |
+| `GA_Signature_<Archetype>` | Instanced tendril/meteor/hypnosis/firework/charm/acid/viral/spear/web/card/ray/blade-dance/ancient-magic behavior |
 | `GA_Defense` | Cooldown GE, parry window tag, counter/reflect/shield/step branch |
 | `GA_FullDemon` | Duration GE, tag `State.FullDemon`, 1.1 s activation invulnerability, model/Niagara/MID swap |
 | `GE_DistrictBuff_*` | Infinite-duration granted passive on contract claim; exactly one stack |
@@ -374,7 +374,7 @@ Use GAS on the native production port:
 Core tags:
 
 ```text
-Action.Light.1..4, Action.Heavy, Action.Skill, Action.Defense, Action.Ultimate
+Action.Light.1..5, Action.Branch.1..3, Action.Heavy, Action.Skill, Action.Defense, Action.Ultimate
 State.HitDone, State.CanCancel, State.Hurt, State.Dead, State.Invulnerable
 State.ParryWindow, State.Reflecting, State.FullDemon, State.Traversal
 Contract.Downtown.Claimed ... Contract.Border.Claimed
@@ -382,6 +382,10 @@ Status.Stunned, Status.Launched, Status.Poisoned, Status.Slowed, Status.Charmed,
 ```
 
 Cooldowns use fixed seconds from data assets, modified by `CooldownRate`; Full Demon signature cooldown multiplier **0.62**, defense **0.72**. GameplayCue handlers spawn Niagara, camera shake, hit-static MPC, and audio.
+
+### Companion actors and deterministic assists
+
+Port `CompanionSystem` as player-owned pooled actors/components (`BP_Shokwav`, `BP_LittleShadow`, `BP_EggBoi`), never as independent save-game characters. Tick their `Following / Hunting / Winding / Attacking / Recovering / Regrouping` state machines on the same 60 Hz gameplay accumulator; only presentation interpolation is frame-rate dependent. Replicate `ActionSequence`, focus-target ID, assist style (`Auto`, `Combo`, `Showstopper`) and per-unit attack state. A showstopper recalls non-attacking units, while an in-flight damaging attack completes rather than double-firing. Route companion damage through the same hit-resolution interface with the companion origin for knockback/parry attribution, and pool/despawn every unit, trail, projectile and ink hull on fighter swap.
 
 ## B4. `ABP_Hazbin` AnimGraph
 
@@ -507,7 +511,7 @@ void TickGame(double realDt) {
 
 1. At 30, 60, 120, and 144 fps, a recorded input script produces the same contact ticks, combo count, cooldown completion, and contract result.
 2. Buffered Light pressed within 190 ms before cancel executes exactly once; a jump within 120 ms after leaving a ledge succeeds.
-3. Every district can be completed seamlessly by road and by taxi; all 11 canon characters unlock without purchases or debug commands.
+3. Every district can be completed seamlessly by road and by taxi; all 13 canon characters unlock without purchases or debug commands.
 4. Every rig masks eyes/teeth, deforms its outline, and keeps contact poses aligned at all quality levels.
 5. Claim/reload, Border leave/death/retry, creator randomization, master mute, keyboard/mouse/gamepad/touch (where shipped), and reduced-shake modes pass.
 6. Profile GPU/CPU on minimum target hardware: no per-frame React/UMG/Canvas layout churn, unbounded VFX growth, duplicate boss spawns, or shader compilation during first combat use (PSO precache / shader warmup required).

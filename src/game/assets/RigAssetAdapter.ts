@@ -24,7 +24,8 @@ import { CelMaterial, OutlineMaterial, type CelMaterialOptions } from '../render
 /** Semantic clips consumed by Player; map these to your DCC clip names. */
 export type RigClipKey =
   | 'idle' | 'run' | 'sprint' | 'jump' | 'fall' | 'demonIdle'
-  | 'light1' | 'light2' | 'light3' | 'light4'
+  | 'light1' | 'light2' | 'light3' | 'light4' | 'light5'
+  | 'branch1' | 'branch2' | 'branch3'
   | 'heavy' | 'skill' | 'defense' | 'ultimate' | 'hurt' | 'dead';
 
 export interface RigMaterialStyle extends Partial<CelMaterialOptions> {
@@ -75,6 +76,10 @@ const CLIP_ALIASES: Record<RigClipKey, string[]> = {
   jump: ['jump', 'jump_start'], fall: ['fall', 'air', 'glide'], demonIdle: ['demon_idle', 'full_demon_idle'],
   light1: ['light1', 'light_1', 'attack1', 'combo_1'], light2: ['light2', 'light_2', 'attack2', 'combo_2'],
   light3: ['light3', 'light_3', 'attack3', 'combo_3'], light4: ['light4', 'light_4', 'attack4', 'combo_4'],
+  light5: ['light5', 'light_5', 'attack5', 'combo_5', 'finisher', 'showstopper'],
+  branch1: ['branch1', 'branch_1', 'heavy_branch_1', 'cancel_1'],
+  branch2: ['branch2', 'branch_2', 'heavy_branch_2', 'cancel_2'],
+  branch3: ['branch3', 'branch_3', 'heavy_branch_3', 'cancel_3'],
   heavy: ['heavy', 'launcher', 'attack_heavy'], skill: ['skill', 'signature', 'cast'],
   defense: ['defense', 'parry', 'block', 'counter'], ultimate: ['ultimate', 'full_demon', 'transform'],
   hurt: ['hurt', 'hit', 'damage'], dead: ['dead', 'death', 'ko'],
@@ -320,13 +325,34 @@ export class ExternalCharacterRig extends CharacterRig {
   }
 
   /** Return missing semantic clips; useful in CI asset validation. */
-  missingClips(required: RigClipKey[] = ['idle', 'run', 'light1', 'light2', 'light3', 'light4', 'heavy', 'skill', 'defense', 'ultimate', 'hurt', 'dead']): RigClipKey[] {
+  missingClips(required: RigClipKey[] = ['idle', 'run', 'light1', 'light2', 'light3', 'light4', 'light5', 'branch1', 'branch2', 'branch3', 'heavy', 'skill', 'defense', 'ultimate', 'hurt', 'dead']): RigClipKey[] {
     return required.filter((key) => !this.clips.has(key));
+  }
+
+  private resolveClip(key: RigClipKey): RigClipKey | null {
+    if (this.actions.has(key)) return key;
+    const fallbacks: Partial<Record<RigClipKey, RigClipKey[]>> = {
+      sprint: ['run'], demonIdle: ['idle'], jump: ['fall'], fall: ['jump'],
+      light5: ['light4', 'heavy'], branch1: ['light3', 'heavy'], branch2: ['heavy'], branch3: ['heavy', 'light4'],
+    };
+    return fallbacks[key]?.find((candidate) => this.actions.has(candidate)) ?? null;
+  }
+
+  private clipForState(state: RigAnimationState): RigClipKey {
+    if (state.action !== 'idle') {
+      const light = /^light([0-4])$/.exec(state.action);
+      if (light) return `light${Number(light[1]) + 1}` as RigClipKey;
+      if (/^branch[1-3]$/.test(state.action)) return state.action as RigClipKey;
+      return state.action as RigClipKey;
+    }
+    if (!state.grounded) return this.actions.has('fall') ? 'fall' : 'jump';
+    if (state.move > 0.05) return state.traversal ? 'sprint' : 'run';
+    return state.demon && this.actions.has('demonIdle') ? 'demonIdle' : 'idle';
   }
 
   private play(key: RigClipKey, fade: number): void {
     if (this.currentClip === key) return;
-    const resolved = this.actions.has(key) ? key : key === 'sprint' && this.actions.has('run') ? 'run' : key === 'demonIdle' && this.actions.has('idle') ? 'idle' : null;
+    const resolved = this.resolveClip(key);
     if (!resolved) return;
     const next = this.actions.get(resolved)!;
     next.reset();
@@ -338,14 +364,11 @@ export class ExternalCharacterRig extends CharacterRig {
   }
 
   override animate(_time: number, dt: number, state: RigAnimationState): void {
-    let requested: RigClipKey;
-    if (state.action !== 'idle') requested = state.action as RigClipKey;
-    else if (!state.grounded) requested = this.actions.has('fall') ? 'fall' : 'jump';
-    else if (state.move > 0.05) requested = state.traversal ? 'sprint' : 'run';
-    else requested = state.demon && this.actions.has('demonIdle') ? 'demonIdle' : 'idle';
+    const requested = this.clipForState(state);
     const actionState = !['idle', 'run', 'sprint', 'fall', 'jump', 'demonIdle'].includes(requested);
-    this.play(requested, actionState ? 0.045 : 0.09);
-    if (actionState && this.currentAction && this.currentClip === requested) {
+    const playable = this.resolveClip(requested) ? requested : 'idle';
+    this.play(playable, actionState ? 0.045 : 0.09);
+    if (actionState && this.currentAction && this.currentClip === playable) {
       // Scrub to the simulation's normalized action clock. DCC clip length can
       // never push the visible contact pose away from Player's exact hit frame.
       this.currentAction.timeScale = 0;

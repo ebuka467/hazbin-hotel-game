@@ -12,6 +12,7 @@
     "verify": "npm run typecheck && node scripts/verify/run.mjs",
     "verify:progression": "node scripts/verify/progression.mjs",
     "verify:mechanics": "node scripts/verify/mechanics.mjs",
+    "verify:expansion": "node scripts/verify/expansion.mjs",
     "verify:rig": "node scripts/verify/rig.mjs",
     "verify:polish": "node scripts/verify/polish.mjs"
   },

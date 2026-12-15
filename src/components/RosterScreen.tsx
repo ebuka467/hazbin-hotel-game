@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { ArrowLeft, Check, Flame, LockKeyhole, Play, Shield, Sparkles, Swords, Wind, Zap } from 'lucide-react';
 import type { Game } from '../game/Game';
 import { CANON_ROSTER, createCustomDefinition, getCharacter } from '../game/data/characters';
+import { getComboRoute } from '../game/data/combos';
 import type { CharacterId, MoveSpec } from '../game/types';
 import { CharacterPortrait, PentagramMark } from './CharacterPortrait';
 
@@ -14,6 +15,7 @@ export function RosterScreen({ game, storeTick }: { game: Game; storeTick: numbe
   const custom = createCustomDefinition(save.custom);
   const roster = [...CANON_ROSTER, custom];
   const character = getCharacter(selected, save.custom);
+  const comboRoute = getComboRoute(selected);
   const unlocked = save.unlocked.includes(selected);
   const moves: MoveSpec[] = [character.light, character.heavy, character.skill, character.defense, character.traversal, character.ultimate];
 
@@ -27,7 +29,7 @@ export function RosterScreen({ game, storeTick }: { game: Game; storeTick: numbe
       <header className="overlay-header">
         <button className="back-button" onClick={() => game.closeOverlay()}><ArrowLeft size={18} /> BACK</button>
         <div className="overlay-title"><small>SOUL CONTRACT DIRECTORY</small><h2>CHOOSE YOUR HEADLINER</h2></div>
-        <div className="roster-progress"><span>{save.unlocked.filter((id) => id !== 'custom').length}<small>/ 11</small></span><p>CANON ROSTER<br />UNLOCKED</p></div>
+        <div className="roster-progress"><span>{save.unlocked.filter((id) => id !== 'custom').length}<small>/ {CANON_ROSTER.length}</small></span><p>CANON ROSTER<br />UNLOCKED</p></div>
       </header>
 
       <div className="roster-grid-panel cut-panel">
@@ -74,6 +76,13 @@ export function RosterScreen({ game, storeTick }: { game: Game; storeTick: numbe
             );
           })}
         </div>
+        <div className="combo-route-card">
+          <small>FIVE-BEAT ROUTE // {comboRoute.branch.input}</small>
+          <ol>{comboRoute.moves.map((move, index) => <li key={move}><kbd>{index + 1}</kbd><span>{move}</span></li>)}</ol>
+          <p><strong>{comboRoute.branch.name}:</strong> {comboRoute.branch.description}</p>
+          <p>{comboRoute.finisher}</p>
+        </div>
+        {character.companion && <div className="companion-card"><Swords size={16} /><div><small>COMPANION CONTRACT // ×{character.companion.count}</small><strong>{character.companion.name}</strong><p>{character.companion.description}</p></div></div>}
         <div className="passive-card"><Sparkles size={16} /><div><small>PASSIVE // {character.passive.name}</small><p>{character.passive.description}</p></div></div>
         {!unlocked && <div className="unlock-requirement"><LockKeyhole size={16} /><div><small>CONTRACT LOCKED</small><strong>{character.unlockHint}</strong></div></div>}
         </div>

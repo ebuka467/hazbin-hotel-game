@@ -31,16 +31,25 @@ try {
     }
   }
 
-  for (const suite of ['progression.mjs', 'mechanics.mjs', 'rig.mjs', 'polish.mjs']) {
+  const breakdown = [];
+  for (const suite of ['progression.mjs', 'mechanics.mjs', 'expansion.mjs', 'rig.mjs', 'polish.mjs']) {
     const path = fileURLToPath(new URL(`./${suite}`, import.meta.url));
     const code = await new Promise((resolve, reject) => {
-      const child = spawn(process.execPath, [path], { stdio: 'inherit', env: process.env });
+      const child = spawn(process.execPath, [path], { stdio: ['ignore', 'pipe', 'inherit'], env: process.env });
+      let output = '';
+      child.stdout.on('data', (chunk) => { output += chunk; process.stdout.write(chunk); });
       child.once('error', reject);
-      child.once('exit', (exitCode, signal) => signal ? reject(new Error(`${suite} terminated by ${signal}`)) : resolve(exitCode ?? 1));
+      child.once('exit', (exitCode, signal) => {
+        if (signal) { reject(new Error(`${suite} terminated by ${signal}`)); return; }
+        const matches = [...output.matchAll(/"passed"\s*:\s*(\d+)/g)];
+        if (exitCode === 0 && matches.length) breakdown.push({ suite: suite.replace('.mjs', ''), passed: Number(matches.at(-1)[1]) });
+        resolve(exitCode ?? 1);
+      });
     });
     if (code !== 0) throw new Error(`${suite} failed with exit code ${code}.`);
   }
-  console.log('\nVerification complete: 45 progression + 14 mechanics/UI + 10 rig + 11 visual-rig assertions (80 total).');
+  const total = breakdown.reduce((sum, entry) => sum + entry.passed, 0);
+  console.log(`\nVerification complete: ${breakdown.map((entry) => `${entry.passed} ${entry.suite}`).join(' + ')} (${total} total).`);
 } finally {
   if (server && server.exitCode === null) {
     server.kill('SIGTERM');

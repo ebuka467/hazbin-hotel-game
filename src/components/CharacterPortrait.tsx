@@ -16,7 +16,7 @@ export function CharacterPortrait({ character, className = '' }: { character: Ch
   const isTV = id === 'vox' || character.archetype === 'tv';
   const isSkull = character.archetype === 'skeletal';
   const dark = '#190d18';
-  const eyeColor = id === 'alastor' ? '#f04450' : colors.glow;
+  const eyeColor = ['alastor', 'carmilla'].includes(id) ? '#f04450' : colors.glow;
   const wideGrin = ['alastor', 'angel', 'pentious', 'valentino'].includes(id);
   return (
     <svg className={`character-portrait ${className}`} viewBox="0 0 120 132" fill="none" aria-label={`${character.name} portrait`} role="img">
@@ -54,6 +54,8 @@ export function CharacterPortrait({ character, className = '' }: { character: Ch
       <path d="m47 95 13 9 13-9-5 13H52Z" fill={colors.accent} stroke={dark} strokeWidth="2" />
       <path d="M51 77h18v18H51z" fill={colors.skin} stroke={dark} strokeWidth="3" />
 
+      {id === 'carmilla' && <g fill={colors.hair} stroke={dark} strokeWidth="4"><path d="M34 46Q14 21 29 2q22 8 26 39Z" /><path d="M86 46Q106 21 91 2 69 10 65 41Z" /><path d="M29 20q12-9 23 3M91 20q-12-9-23 3" stroke={colors.primary} strokeWidth="5" /></g>}
+      {id === 'zestial' && <path d="M8 132 4 63 27 35 42 88h36l15-53 23 28-4 69Z" fill="#101512" stroke={colors.glow} strokeWidth="3" />}
       {id === 'pentious' && <path d="M19 62Q13 24 60 20q47 4 41 42L83 91H37Z" fill={colors.secondary} stroke={dark} strokeWidth="4" />}
       {id === 'charlie' || id === 'vaggie' ? (
         <path d="M29 46Q25 16 60 16t31 30l6 54-22-9H45l-22 9Z" fill={colors.hair} stroke={dark} strokeWidth="4" />
@@ -75,7 +77,7 @@ export function CharacterPortrait({ character, className = '' }: { character: Ch
       ) : (
         <g>
           <path d="M34 44Q34 23 60 23t26 21l-3 30Q78 91 60 94 42 91 37 74Z" fill={isSkull ? '#e8e1d5' : `url(#shine-${id})`} stroke={dark} strokeWidth="3.5" />
-          {!['rosie', 'pentious', 'husk', 'vox'].includes(id) && character.archetype !== 'skeletal' && (
+          {!['rosie', 'pentious', 'husk', 'vox', 'carmilla', 'zestial'].includes(id) && character.archetype !== 'skeletal' && (
             <path d="M32 48Q26 19 59 18q32 0 29 31L75 33 63 45 57 31 43 47Z" fill={colors.hair} stroke={dark} strokeWidth="3.5" strokeLinejoin="round" />
           )}
           {id === 'husk' && <path d="m35 40-2-25 19 15M85 40l2-25-19 15" fill={colors.hair} stroke={dark} strokeWidth="4" />}
@@ -87,6 +89,8 @@ export function CharacterPortrait({ character, className = '' }: { character: Ch
           )}
           <ellipse cx="72" cy="56" rx={id === 'rosie' ? 5 : 6.5} ry={id === 'rosie' ? 8 : 9} fill={id === 'rosie' || isSkull ? dark : eyeColor} stroke={dark} strokeWidth="2" />
           <path d="M48 51v10M72 51v10" stroke={dark} strokeWidth={id === 'alastor' ? 2.5 : 3.5} strokeLinecap="round" />
+          {id === 'carmilla' && <g><path d="M34 49 48 40 60 48 72 40 87 49 79 67 60 59 41 67Z" fill="#766d78" opacity=".8" /><path d="M30 39h60" stroke={dark} strokeWidth="5" /><ellipse cx="48" cy="56" rx="8" ry="9" fill="#c92943" stroke={dark} strokeWidth="2" /><ellipse cx="72" cy="56" rx="8" ry="9" fill="#c92943" stroke={dark} strokeWidth="2" /><path d="M48 50v12M72 50v12" stroke="#fff5ed" strokeWidth="2.5" /></g>}
+          {id === 'zestial' && <g fill={colors.glow} stroke={dark} strokeWidth="2"><ellipse cx="47" cy="45" rx="5" ry="4" /><ellipse cx="73" cy="45" rx="5" ry="4" /><circle cx="49" cy="45" r="1.5" fill="#d83745" /><circle cx="71" cy="45" r="1.5" fill="#d83745" /></g>}
           {id === 'vaggie' && (
             <g><ellipse cx="48" cy="56" rx="8" ry="9" fill={dark} /><path d="m43 50 10 12m0-12L43 62" stroke="#f35d9d" strokeWidth="2.5" /></g>
           )}
@@ -106,6 +110,7 @@ export function CharacterPortrait({ character, className = '' }: { character: Ch
       {id === 'rosie' && (
         <g><path d="M7 38h106" stroke={dark} strokeWidth="9" /><path d="M8 36h104" stroke="#e8dcc9" strokeWidth="6" /><path d="M35 35 42 9h36l7 26Z" fill="#e8dcc9" stroke={dark} strokeWidth="3" /><path d="M38 28h44" stroke={dark} strokeWidth="7" /><path d="m81 27 17-22" stroke={colors.accent} strokeWidth="5" /></g>
       )}
+      {id === 'zestial' && <g><path d="M27 28h66" stroke={dark} strokeWidth="8" /><path d="M38 27 42-6h36l4 33Z" fill="#171a19" stroke={dark} strokeWidth="4" /><path d="m52-4 14 2-2 17-14-2Z" fill="#777b75" /><path d="m71 16 17-27" stroke={colors.glow} strokeWidth="6" /><path d="m73 15 15-22" stroke={colors.accent} strokeWidth="3" /><path d="M60 99v25m0-18-13-8m13 15 14-9m-14 3-15 8m15-1 15 7" stroke={colors.glow} strokeWidth="3" /></g>}
       {id === 'pentious' && (
         <g><path d="M31 25h58" stroke={dark} strokeWidth="7" /><path d="M42 24 45 4h30l3 20Z" fill={colors.secondary} stroke={dark} strokeWidth="3" /><path d="M44 16h32" stroke={colors.accent} strokeWidth="5" /></g>
       )}

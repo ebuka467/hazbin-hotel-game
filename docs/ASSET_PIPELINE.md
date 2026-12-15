@@ -56,7 +56,7 @@ These steps use Blender 4.x; equivalent Maya settings are listed where consequen
 1. Set **Scene Properties → Units → Metric**, Unit Scale **1.0**, Length **Metres**.
 2. Author the character along Blender **−Y forward**, **+Z up**. Blender’s glTF `+Y Up` export converts this to runtime **+Z forward**, **+Y up**.
 3. Put soles at `Z = 0` and center the pelvis over `(X=0, Y=0)`. The adapter also recenters and ground-aligns bounds, but clean source pivots make sockets predictable.
-4. Target base heights: Charlie/custom **3.15 m**, Alastor/Angel/Valentino/Vox/Pentious **3.35–3.55 m**, Velvette **2.85 m**, lieutenants **3.6 m**. Runtime `manifest.height` performs final uniform normalization, including centimetre-scaled FBX roots.
+4. Target base heights: Charlie/custom **3.15 m**, Alastor/Angel/Valentino/Vox/Pentious **3.35–3.55 m**, Carmilla **3.40 m**, Zestial **4.20 m**, Velvette **2.85 m**, lieutenants **3.6 m**. Runtime `manifest.height` performs final uniform normalization, including centimetre-scaled FBX roots.
 5. Select meshes and armature → **Object → Apply → Rotation & Scale**. After applying armature scale, play every action to confirm location curves were not distorted. The runtime wrapper handles residual FBX unit scale safely, but clean 1.0 source scale is preferred for native ports.
 6. Do not bake Full Demon’s gameplay scale into the mesh. `Player` scales the root to **1.30×** for Alastor and **1.10×** for other characters; additional demon growth belongs on named bones or a morph.
 
@@ -117,7 +117,8 @@ Create/stash NLA tracks with these exact names (or map custom names in the manif
 
 ```text
 Idle, Run, Sprint, Jump, Fall, DemonIdle,
-Light1, Light2, Light3, Light4, Heavy, Skill, Defense,
+Light1, Light2, Light3, Light4, Light5, Branch1, Branch2, Branch3,
+Heavy, Skill, Defense,
 Ultimate, Hurt, Dead
 ```
 
@@ -128,9 +129,11 @@ Ultimate, Hurt, Dead
 | Light1 | 0.29 s | **38%** (`0.110 s`) |
 | Light2 | 0.30 s | **38%** (`0.114 s`) |
 | Light3 | 0.34 s | **38%** (`0.129 s`) |
-| Light4 finisher | 0.47 s | **46%** (`0.216 s`) |
-| Heavy launcher | 0.64 s (Demon 0.50 s) | **44%** (`0.282 s` / `0.220 s`) |
-| Skill | 0.72 s | **37.5%** (`0.270 s`) |
+| Light4 launcher | 0.47 s | **46%** (`0.216 s`) |
+| Light5 showstopper | 0.58 s | **46%** (`0.267 s`) |
+| Branch1 / Branch2 / Branch3 | 0.56 s (Demon ÷1.28) | **40%** (`0.224 s` normal); distinct intercept / rising / committed poses |
+| Heavy launcher | 0.64 s (Demon ÷1.28) | **44%** (`0.282 s`) |
+| Skill | 0.72 s | **37.5%** (`0.270 s`; simulation clock `hitTime = 0.27 s`) |
 | Ultimate transformation | 1.00 s | **32%** (`0.320 s`) |
 | Defense — teleport/glitch | 0.36 s | Clear silhouette by **20%**, evasive through action |
 | Defense — Rosie counter | 0.68 s | Parry pose within **0.34 s** |
@@ -139,9 +142,15 @@ Ultimate, Hurt, Dead
 | Hurt | 0.34 s (Demon 0.18 s) | Maximum recoil around **35%** |
 | Dead | Player holds until respawn choice | Final pose at **100%**, clamped |
 
-At 30 fps, round Light clips to **9 / 9 / 11 / 15 frames**, Heavy to **20 frames**, Skill to **22 frames**, Ultimate to **30 frames**. Because of normalized scrubbing, 60 fps exports work identically.
+At 30 fps, round Light clips to **9 / 9 / 10 / 14 / 17 frames**, Branch clips to **17 frames**, Heavy to **19 frames**, Skill to **22 frames**, Ultimate to **30 frames**. Normalized scrubbing makes exact source frame rate independent of gameplay contact.
+
+**Index contract:** simulation actions are zero-based `light0…light4`; DCC/manifest keys are one-based `light1…light5`. `clipForState()` performs this conversion. `branch1…branch3` retain their depth: they follow runtime light beats 2, 3, and 4 respectively. A branch completes with a **0.70 s** window in which J resumes the following light beat. Older assets without the new clips automatically resolve `light5 → light4 → heavy`, `branch1 → light3 → heavy`, `branch2 → heavy`, and `branch3 → heavy → light4`. `missingClips()` still reports absent new clips so authoring tools can require full coverage. Because of normalized scrubbing, 60 fps exports work identically.
 
 Locomotion cross-fades over **90 ms**; action clips cross-fade over **45 ms**. Avoid long anticipation unless it fits before the listed contact percentage. Add exaggerated follow-through after contact—gameplay already permits cancels 45 ms after the hit.
+
+### Procedural choreography reference and weapon alignment
+
+`CharacterAnimation.ts` is the pose reference for replacement clips. Every canon route has eight authored silhouettes across its five lights and three branch depths; retarget the intent, not just a generic punch cycle. Contact frames use weight-bearing hips, bent support knees, counter-rotated shoulders/head, and follow-through after the authoritative hit. Angel’s wrist-mounted gun pivots counter-rotate recoil so barrels stay on target; Pentious’s cobra cane and all spear/trident/parasol/pistol/phone/cable grips use explicit wrist/socket pivots. Validate `SOCKET_Trail` in an attack pose as well as bind pose.
 
 ---
 
@@ -179,7 +188,7 @@ Direct `.fbx` loading is supported (`FBXLoader` is dynamically imported for `.fb
 4. Merge duplicate armatures: parent all body/outfit skins to the single base armature; verify bone names and bind pose.
 5. Separate eye/teeth/screen meshes and add `hazbinNoInk` extras.
 6. Add `SOCKET_*` empties and NLA clip names from §2.
-7. Play Light1–4 and Ultimate; check hands, shoulders, coat tails, and weights. Re-export as GLB using §3.
+7. Play Light1–5, Branch1–3 and Ultimate; check hands, shoulders, coat tails, and weights. Re-export as GLB using §3.
 8. If loading FBX directly, embed or co-locate every texture with valid relative URLs and set `manifest.height`; test all clips in Chromium, not only Node.
 
 ### For Unity / Unreal native projects
@@ -218,7 +227,8 @@ export async function installAuthoredRigs(): Promise<RigAssetLibrary> {
     yawOffset: 0,
     clips: {
       idle: 'Idle', run: 'Run', sprint: 'Sprint', fall: 'Fall',
-      light1: 'Light1', light2: 'Light2', light3: 'Light3', light4: 'Light4',
+      light1: 'Light1', light2: 'Light2', light3: 'Light3', light4: 'Light4', light5: 'Light5',
+      branch1: 'Branch1', branch2: 'Branch2', branch3: 'Branch3',
       heavy: 'Heavy', skill: 'Skill', defense: 'Defense',
       ultimate: 'Ultimate', hurt: 'Hurt', dead: 'Dead', demonIdle: 'DemonIdle',
     },
@@ -343,7 +353,7 @@ Static world props do not need `ExternalCharacterRig`:
 - [ ] Skinned outline follows the mesh with no bind-pose ghost or double transform.
 - [ ] Eyes, pupils, teeth, and screens have no black hull halo; mask uses linear color space.
 - [ ] Hit flash and Full Demon affect all suit and module materials.
-- [ ] `SOCKET_Trail` follows the weapon tip during all four light hits and Heavy.
+- [ ] `SOCKET_Trail` follows the weapon tip during all five light hits, all three branches, and Heavy.
 - [ ] Outlines setting hides both static and skinned hulls; switching characters disposes old mixers/materials.
 - [ ] Pause → Roster → Deploy/Back preserves gameplay transform and does not retain preview scale.
 - [ ] Production `npm run build` emits dynamic GLTF/FBX loader chunks when the authored entry is enabled.

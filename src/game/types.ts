@@ -12,6 +12,8 @@ export type CharacterId =
   | 'angel'
   | 'husk'
   | 'pentious'
+  | 'carmilla'
+  | 'zestial'
   | 'custom';
 
 export type CanonCharacterId = Exclude<CharacterId, 'custom'>;
@@ -27,7 +29,9 @@ export type SkillKind =
   | 'spear'
   | 'webBarrage'
   | 'cards'
-  | 'ray';
+  | 'ray'
+  | 'bladeDance'
+  | 'ancientMagic';
 export type DefenseKind = 'teleport' | 'barrier' | 'glitch' | 'shield' | 'counter';
 export type Archetype = 'demonic' | 'animalistic' | 'avian' | 'tv' | 'arachnid' | 'skeletal';
 export type GameView = 'title' | 'roster' | 'creator' | 'playing' | 'paused' | 'map';
@@ -54,6 +58,15 @@ export interface UltimateSpec extends MoveSpec {
   form: string;
   duration: number;
   color: string;
+}
+
+export type CompanionKind = 'shokwav' | 'shadows' | 'eggs';
+
+export interface CompanionSpec {
+  kind: CompanionKind;
+  name: string;
+  count: number;
+  description: string;
 }
 
 export interface CharacterDefinition {
@@ -88,7 +101,8 @@ export interface CharacterDefinition {
   traversal: MoveSpec & { speed: number };
   ultimate: UltimateSpec;
   passive: { name: string; description: string };
-  comboDamage: [number, number, number, number];
+  comboDamage: [number, number, number, number, number];
+  companion?: CompanionSpec;
   heavyDamage: number;
   archetype: Archetype;
 }
@@ -207,6 +221,22 @@ export interface GameSnapshot {
   dead: boolean;
   hitStatic: number;
   playerPosition: { x: number; y: number; z: number };
+  combat: {
+    action: string;
+    moveName: string;
+    comboStep: number;
+    comboWindow: boolean;
+    branchReady: boolean;
+    companion: {
+      name: string;
+      count: number;
+      state: 'following' | 'hunting' | 'winding' | 'attacking' | 'recovering' | 'regrouping';
+      status: string;
+      cooldown: number;
+      cooldownMax: number;
+      attacks: number;
+    } | null;
+  };
 }
 
 export interface DialogueMessage {

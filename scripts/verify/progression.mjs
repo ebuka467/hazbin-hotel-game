@@ -89,6 +89,7 @@ const result = await page.evaluate(async () => {
     ok(`${district} claimed`, g.store.data.claimed.includes(district));
     ok(`${district} unlocks ${expected}`, g.store.data.unlocked.includes(expected));
   }
+  ok('Carmine contract also unlocks Carmilla', g.store.data.unlocked.includes('carmilla'));
   ok('First turf unlocks Husk', g.store.data.unlocked.includes('husk'));
   ok('Combo unlocks Angel Dust', g.store.data.unlocked.includes('angel'));
   ok('District Power unlocks Velvette', g.store.data.unlocked.includes('velvette'), `${g.store.data.power} Power`);
@@ -121,7 +122,8 @@ const result = await page.evaluate(async () => {
   }
   clearDialogue();
   ok('Border claimed and Lucifer unlocked', g.store.data.claimed.includes('border') && g.store.data.unlocked.includes('lucifer'));
-  const canon = ['charlie','alastor','lucifer','vox','rosie','valentino','velvette','vaggie','angel','husk','pentious'];
+  ok('600+ Power unlocks Zestial', g.store.data.power >= 600 && g.store.data.unlocked.includes('zestial'), `${g.store.data.power} Power`);
+  const canon = ['charlie','alastor','lucifer','vox','rosie','valentino','velvette','vaggie','angel','husk','pentious','carmilla','zestial'];
   ok('Entire canon roster free-unlocked', canon.every(id => g.store.data.unlocked.includes(id)), g.store.data.unlocked.join(','));
 
   g.store.data.souls = 500;
@@ -130,6 +132,13 @@ const result = await page.evaluate(async () => {
   g.startGame('charlie');
   ok('Vitality applies to runtime player', g.player.maxHealth === hpBefore + 25, `${hpBefore} -> ${g.player.maxHealth}`);
   ok('Save round-trip preserves claims', JSON.parse(localStorage.getItem('hazbin-ascension-save-v1')).claimed.length === 5);
+  const liveSave = localStorage.getItem('hazbin-ascension-save-v1');
+  localStorage.setItem('hazbin-ascension-save-v1', JSON.stringify({ version: 1, selected: 'charlie', unlocked: ['charlie', 'custom'], power: 650, claimed: ['carmine'], briefingComplete: true }));
+  const { ProgressionStore } = await import('/src/game/systems/ProgressionStore.ts');
+  const migrated = new ProgressionStore();
+  const persistedMigration = JSON.parse(localStorage.getItem('hazbin-ascension-save-v1')).unlocked;
+  ok('Existing saves reconcile Carmine and 600-Power Overlord unlocks immediately', ['carmilla', 'zestial'].every((id) => migrated.data.unlocked.includes(id) && persistedMigration.includes(id)), migrated.data.unlocked);
+  localStorage.setItem('hazbin-ascension-save-v1', liveSave);
 
   const roster = [];
   for (const id of canon) {
@@ -140,7 +149,7 @@ const result = await page.evaluate(async () => {
     advance(.05);
     roster.push({ id, demon: g.player.demon, skill: g.player.definition.skill.name });
   }
-  ok('All 11 Full Demon forms activate', roster.every(r => r.demon));
+  ok('All 13 Full Demon forms activate', roster.every(r => r.demon));
 
   travel('downtown');
   g.player.invulnerable = 0;
@@ -155,6 +164,7 @@ const result = await page.evaluate(async () => {
   report.roster = roster;
   return report;
 });
+result.passed = result.assertions.length;
 console.log(JSON.stringify(result, null, 2));
 console.log('console/page issues', errors.length);
 if (errors.length || result.assertions.some(a => !a.pass)) process.exitCode = 2;

@@ -1,6 +1,6 @@
 # Rendering Bible — Crimson World, Illustrated Cast
 
-Source of truth: `src/game/rendering/{CelMaterial,PostFX}.ts`, `src/game/entities/{CharacterFactory,CharacterFaces,CharacterDetails}.ts`, and `src/game/world/{World,WorldDressing,SignalTower}.ts`.
+Source of truth: `src/game/rendering/{CelMaterial,PostFX}.ts`, `src/game/entities/{CharacterFactory,CharacterGeometry,CharacterFaces,CharacterDetails,CharacterAnimation,CompanionSystem}.ts`, and `src/game/world/{World,WorldDressing,SignalTower}.ts`.
 
 ## 1. Coordinate, color, and frame conventions
 
@@ -134,6 +134,8 @@ For skinned meshes, the adapter creates a **sibling `SkinnedMesh`** sharing geom
 - Tailoring uses per-rig 256 px canvas albedo modulation (`uBaseMap`) for subtle weave, pinstripes, scales, or diamonds. NPC face textures are cached by archetype + district accent for the app lifetime; all player/creator face, demon-eye, fabric, and Vox scanline textures are rig-owned and disposed on character replacement.
 - Each rig has one soft radial contact-shadow plane. Its opacity and scale respond to root altitude (`scale = 1 / (1 + 0.32y)`, `opacity = 0.72 * max(0.16, 1 - 0.2y)`); the gameplay `Player` does not draw a second hard circular shadow.
 - `CharacterRig.batchStaticMeshes()` merges opaque `ownedByRig` meshes **only within the same articulated group**, bucketed by material UUID, outline thickness, and render order. Geometry is transformed into pivot-local space; transparent facial/glow decals, floating/spinning objects, nested sway groups, and socket hierarchies remain independent. Merged ink hulls are re-registered so the Outlines setting still works. Original and merged geometries are both tracked for disposal.
+- Articulated elbow/knee chains remain independent of static batching. `CharacterAnimation.ts` drives normalized five-hit, three-depth branch, skill, ultimate, traversal and Full Demon poses; wrist weapon pivots (including Angel’s counter-rotated guns and Pentious’s cobra cane) preserve grip/barrel alignment through large arcs. Companion rigs use the same cel/ink materials and are explicitly included in outline toggles and GPU disposal.
+
 - Full Demon scaling multiplies each wing/antler group’s authored `baseScale`, not an absolute scale. Lucifer’s three feathered wing pairs use solid pale-gold cel surfaces rather than additive glow planes; Charlie/custom horns and Alastor’s tendrils use tapered geometry.
 
 ---

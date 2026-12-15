@@ -26,8 +26,8 @@ export class CameraRig {
       this.desiredPosition.set(0, 4.4, 34);
       this.desiredTarget.set(-4.8, 8.2, -12);
     } else if (mode === 'preview') {
-      this.desiredPosition.set(0, 3.4, 16.4);
-      this.desiredTarget.set(0, 1.9, 8);
+      this.desiredPosition.set(0, 4.0, 17.7);
+      this.desiredTarget.set(0, 2.5, 8);
     }
     if (snap && mode !== 'play') {
       this.camera.position.copy(this.desiredPosition);
@@ -79,9 +79,9 @@ export class CameraRig {
       this.camera.fov = MathUtils.lerp(this.camera.fov, 51, 0.08);
       this.camera.updateProjectionMatrix();
     } else {
-      this.desiredPosition.set(Math.sin(time * 0.22) * 0.35, 3.45, 16.4);
-      this.desiredTarget.set(0, 1.9, 8);
-      this.camera.fov = MathUtils.lerp(this.camera.fov, 44, 0.08);
+      this.desiredPosition.set(Math.sin(time * 0.22) * 0.28, 4.0, 17.7);
+      this.desiredTarget.set(0, 2.5, 8);
+      this.camera.fov = MathUtils.lerp(this.camera.fov, 45, 0.08);
       this.camera.updateProjectionMatrix();
     }
     const positionBlend = 1 - Math.exp(-dt * (this.mode === 'play' ? 14 : 3.5));

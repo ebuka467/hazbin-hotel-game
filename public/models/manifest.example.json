@@ -11,6 +11,10 @@
     "light2": "Light2",
     "light3": "Light3",
     "light4": "Light4",
+    "light5": "Light5",
+    "branch1": "Branch1",
+    "branch2": "Branch2",
+    "branch3": "Branch3",
     "heavy": "Heavy",
     "skill": "Skill",
     "defense": "Defense",
@@ -38,8 +42,12 @@
       "rim": "#ff9baf",
       "thickness": 1.8
     },
-    "Alastor_Eyes": { "outline": false },
-    "Alastor_Teeth": { "outline": false }
+    "Alastor_Eyes": {
+      "outline": false
+    },
+    "Alastor_Teeth": {
+      "outline": false
+    }
   },
   "demonNode": "FX_FullDemon",
   "demonMorph": "DemonGrin"

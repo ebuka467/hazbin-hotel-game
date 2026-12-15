@@ -7,6 +7,7 @@ import {
   SphereGeometry,
 } from 'three';
 import type { CharacterRig } from './CharacterFactory';
+import { sculptHeadGeometry } from './CharacterGeometry';
 import type { CharacterDefinition, CustomCharacterConfig } from '../types';
 
 type Context = CanvasRenderingContext2D;
@@ -231,13 +232,13 @@ function paintFace(context: Context, definition: CharacterDefinition, custom?: C
     return;
   }
   if (id === 'vaggie') {
-    drawEye(context, 347, 207, 119, 96, { iris: '#e85b94', lashes: true, tilt: -0.08 });
+    drawEye(context, 347, 204, 108, 76, { iris: '#e85b94', lashes: true, tilt: -0.08 });
     brow(context, 347, 116, 102, -0.2, '#d9d3d0');
     context.save();
     context.translate(164, 207);
     context.rotate(0.08);
     context.fillStyle = '#241424';
-    context.beginPath(); context.ellipse(0, 0, 65, 78, 0, 0, Math.PI * 2); context.fill();
+    context.beginPath(); context.ellipse(0, 0, 56, 68, 0, 0, Math.PI * 2); context.fill();
     context.strokeStyle = '#ee629e'; context.lineWidth = 13; context.lineCap = 'round';
     context.beginPath(); context.moveTo(-24, -29); context.lineTo(25, 30); context.moveTo(25, -29); context.lineTo(-24, 30); context.stroke();
     context.strokeStyle = '#3b2334'; context.lineWidth = 9;
@@ -248,13 +249,47 @@ function paintFace(context: Context, definition: CharacterDefinition, custom?: C
     return;
   }
 
+  if (id === 'carmilla') {
+    // Swan-like dark mask, red sclera, white slit irises and thin black lips.
+    context.fillStyle = 'rgba(91,78,91,.72)';
+    context.beginPath();
+    context.moveTo(66, 180); context.lineTo(150, 130); context.lineTo(256, 172); context.lineTo(362, 130); context.lineTo(446, 180);
+    context.lineTo(396, 263); context.lineTo(300, 230); context.lineTo(256, 246); context.lineTo(212, 230); context.lineTo(116, 263); context.closePath(); context.fill();
+    for (const side of [-1, 1]) {
+      const x = side < 0 ? 166 : 346;
+      drawEye(context, x, 202, 116, 61, { sclera: '#ba1f3c', iris: '#fff2e8', pupil: '#1c101b', slit: true, lashes: true, tilt: side * -0.13 });
+      brow(context, x, 132, 98, side * -0.16, INK, 10);
+    }
+    nose(context, 280, 'rgba(55,38,54,.65)');
+    drawMouth(context, { width: 132, height: 38, y: 351, closed: true, smirk: -0.08 });
+    context.fillStyle = '#f4eadc';
+    for (const x of [218, 294]) { context.beginPath(); context.moveTo(x, 348); context.lineTo(x + 9, 348); context.lineTo(x + 4, 363); context.fill(); }
+    return;
+  }
+  if (id === 'zestial') {
+    context.fillStyle = 'rgba(25,32,27,.48)';
+    context.beginPath(); context.moveTo(90, 156); context.lineTo(220, 118); context.lineTo(256, 165); context.lineTo(292, 118); context.lineTo(422, 156); context.lineTo(376, 270); context.lineTo(136, 270); context.closePath(); context.fill();
+    for (const side of [-1, 1]) {
+      const x = side < 0 ? 172 : 340;
+      drawEye(context, x, 211, 102, 58, { sclera: '#a9ec63', iris: '#d8ff93', pupil: '#24301f', slit: true, tilt: side * -0.08 });
+      drawEye(context, side < 0 ? 196 : 316, 119, 58, 38, { sclera: '#9ddd59', iris: '#b93642', pupil: '#241015', slit: true, tilt: side * 0.06 });
+    }
+    nose(context, 282, 'rgba(23,31,26,.7)');
+    drawMouth(context, { width: 172, height: 46, y: 351, teeth: '#d7dfc9', closed: false, smirk: -0.03 });
+    context.strokeStyle = 'rgba(164,239,100,.38)'; context.lineWidth = 4;
+    for (const side of [-1, 1]) { context.beginPath(); context.moveTo(256 + side * 75, 286); context.lineTo(256 + side * 112, 321); context.stroke(); }
+    return;
+  }
+
   const lashes = ['charlie', 'angel', 'velvette'].includes(id);
   const sclera = id === 'alastor' ? '#e7434f' : id === 'husk' || id === 'pentious' ? '#f5d88f' : '#fff0dc';
   const iris = id === 'charlie' ? '#e7a94f' : id === 'alastor' ? '#8d0e25' : id === 'lucifer' ? '#e9464f' : definition.colors.glow;
   for (const side of [-1, 1]) {
     const x = side < 0 ? 166 : 346;
     const tilt = id === 'husk' ? side * 0.16 : id === 'alastor' ? side * -0.04 : side * -0.035;
-    drawEye(context, x, 207, id === 'angel' ? 116 : 105, id === 'alastor' ? 94 : 86, {
+    const eyeWidth = id === 'angel' ? 110 : id === 'alastor' ? 104 : id === 'charlie' ? 100 : 96;
+    const eyeHeight = id === 'alastor' ? 80 : id === 'charlie' ? 76 : 71;
+    drawEye(context, x, 204, eyeWidth, eyeHeight, {
       sclera, iris, lashes, tilt, slit: ['alastor', 'pentious', 'lucifer', 'husk'].includes(id), sleepy: id === 'husk', look: side * 2,
     });
     const angle = id === 'husk' ? side * 0.24 : id === 'alastor' ? side * -0.16 : id === 'velvette' ? side * 0.13 : side * -0.05;
@@ -269,8 +304,8 @@ function paintFace(context: Context, definition: CharacterDefinition, custom?: C
     }
   }
   if (id === 'charlie' || id === 'lucifer') {
-    cheek(context, 109, 284, id === 'charlie' ? '#ee8588' : '#e99287', 48, 31);
-    cheek(context, 403, 284, id === 'charlie' ? '#ee8588' : '#e99287', 48, 31);
+    cheek(context, 112, 284, id === 'charlie' ? '#ee8588' : '#e99287', 38, 23);
+    cheek(context, 400, 284, id === 'charlie' ? '#ee8588' : '#e99287', 38, 23);
     cheek(context, 100, 275, 'rgba(255,210,190,.35)', 17, 8);
     cheek(context, 394, 275, 'rgba(255,210,190,.35)', 17, 8);
   }
@@ -292,6 +327,13 @@ function paintFace(context: Context, definition: CharacterDefinition, custom?: C
     }
   } else {
     nose(context);
+  }
+
+  if (!['husk', 'pentious', 'rosie'].includes(id)) {
+    context.strokeStyle = 'rgba(85,39,57,.24)'; context.lineWidth = 5; context.lineCap = 'round';
+    for (const side of [-1, 1]) {
+      context.beginPath(); context.moveTo(256 + side * 118, 280); context.quadraticCurveTo(256 + side * 105, 307, 256 + side * 82, 320); context.stroke();
+    }
   }
 
   if (id === 'alastor') drawMouth(context, { width: 276, height: 93, y: 342, teeth: '#ead48c', radio: true });
@@ -334,7 +376,7 @@ export function addIllustratedFace(
   });
   material.toneMapped = false;
   rig.ownedMaterials.add(material);
-  const geometry = new SphereGeometry(headRadius * 1.018, 32, 22, Math.PI / 2 - 1.18, 2.36, 0.62, 1.98);
+  const geometry = sculptHeadGeometry(new SphereGeometry(headRadius * 1.018, 32, 22, Math.PI / 2 - 1.18, 2.36, 0.62, 1.98), headRadius * 1.018, definition.id);
   const face = new Mesh(geometry, material);
   face.scale.set(...headScale);
   face.renderOrder = 3;
@@ -342,7 +384,7 @@ export function addIllustratedFace(
   rig.ownedGeometries.add(geometry);
   rig.headPivot.add(face);
 
-  const demonic = ['charlie', 'custom', 'alastor', 'lucifer', 'angel', 'husk', 'velvette', 'pentious'].includes(definition.id);
+  const demonic = ['charlie', 'custom', 'alastor', 'lucifer', 'angel', 'husk', 'velvette', 'pentious', 'carmilla', 'zestial'].includes(definition.id);
   if (demonic) {
     const demonCanvas = document.createElement('canvas');
     demonCanvas.width = demonCanvas.height = 512;
@@ -352,12 +394,15 @@ export function addIllustratedFace(
     for (const side of [-1, 1]) {
       const x = side < 0 ? 166 : 346;
       const radio = definition.id === 'alastor';
-      drawEye(demonContext, x, 207, definition.id === 'angel' ? 116 : 105, radio ? 94 : 86, {
+      drawEye(demonContext, x, 204, definition.id === 'angel' ? 110 : 100, radio ? 80 : 70, {
         sclera: radio ? '#9e1028' : definition.id === 'lucifer' ? '#fff0b5' : '#c92346',
         iris: radio ? '#7dff9d' : definition.id === 'lucifer' ? '#ffb52e' : definition.colors.glow,
         pupil: '#240713', slit: true, lashes: ['charlie', 'angel', 'velvette'].includes(definition.id),
         tilt: side * (definition.id === 'husk' ? 0.16 : -0.035), sleepy: definition.id === 'husk',
       });
+    }
+    if (definition.id === 'zestial') {
+      for (const x of [196, 316]) drawEye(demonContext, x, 119, 62, 40, { sclera: '#b8ff6a', iris: '#ff364d', pupil: '#240713', slit: true });
     }
     const demonTexture = new CanvasTexture(demonCanvas);
     demonTexture.colorSpace = SRGBColorSpace;

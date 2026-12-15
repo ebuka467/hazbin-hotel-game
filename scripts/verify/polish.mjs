@@ -27,6 +27,7 @@ try {
     const maxBaseMeshes = [];
     const visibleBaseMeshes = [];
     const outlineCounts = [];
+    const routeDiversity = [];
 
     const exercise = (rig, label) => {
       scene.add(rig.root);
@@ -45,17 +46,26 @@ try {
       rig.setDemon(true);
       if (rig.demonOverlays.some((overlay) => !overlay.visible)) failures.push({ label, overlay: 'hidden in demon form' });
       if (rig.demonOverlays.length && !label.startsWith('warmup')) overlayRigs.push(label);
-      const actions = ['idle', 'light1', 'light2', 'light3', 'heavy', 'skill', 'ultimate', 'defense', 'hurt'];
+      const routeSignatures = new Set();
+      const actions = ['idle', 'light0', 'light1', 'light2', 'light3', 'light4', 'branch1', 'branch2', 'branch3', 'heavy', 'skill', 'ultimate', 'defense', 'hurt'];
       for (const demon of [false, true]) {
         rig.setDemon(demon);
         actions.forEach((action, index) => {
           rig.root.position.y = action === 'ultimate' ? 3 : 0;
           rig.animate(index * 0.13 + 1, 1 / 30, {
-            move: index % 2, grounded: action !== 'ultimate', action, progress: 0.45,
-            comboStep: index % 4, demon, traversal: action === 'skill', squash: 0,
+            move: action === 'idle' ? 1 : 0, grounded: action !== 'ultimate', action, progress: 0.45,
+            comboStep: action.startsWith('light') ? Number(action.slice(5)) : 0, demon, traversal: action === 'skill', squash: 0,
           });
+          if (!demon && !label.startsWith('npc') && !label.startsWith('warmup') && (action.startsWith('light') || action.startsWith('branch'))) {
+            const joints = [rig.leftArm, rig.rightArm, rig.leftElbow, rig.rightElbow, rig.leftLeg, rig.rightLeg, rig.leftKnee, rig.rightKnee, rig.hips];
+            routeSignatures.add(JSON.stringify(joints.map((joint) => joint.rotation.toArray().slice(0, 3).map((value) => Number(value.toFixed(3))))));
+          }
         });
         rig.root.updateMatrixWorld(true);
+        if (!label.startsWith('npc') && !label.startsWith('warmup')) {
+          const chains = [rig.leftArm, rig.rightArm, rig.leftElbow, rig.rightElbow, rig.leftLeg, rig.rightLeg, rig.leftKnee, rig.rightKnee];
+          if (chains.some((joint) => joint.children.length === 0)) failures.push({ label, articulation: 'empty joint chain' });
+        }
         let finite = true;
         rig.root.traverse((node) => { if (!node.matrixWorld.elements.every(Number.isFinite)) finite = false; });
         const socket = rig.getTrailOrigin(new THREE.Vector3());
@@ -67,6 +77,10 @@ try {
         if (rig.outlines.some((outline) => outline.visible)) failures.push({ label, outlines: 'disable failed' });
         rig.setOutlines(true);
         game.renderer.render(scene, camera);
+      }
+      if (!label.startsWith('npc') && !label.startsWith('warmup')) {
+        routeDiversity.push({ label, poses: routeSignatures.size });
+        if (routeSignatures.size !== 8) failures.push({ label, routeDiversity: routeSignatures.size });
       }
       rig.root.position.y = 0;
       rig.dispose();
@@ -117,10 +131,25 @@ try {
     game.player.rig.setDemon(true);
     const ids = [...Object.keys(CHARACTERS), 'custom'];
     let switches = 0;
+    let companionSwaps = 0;
+    let liveBefore = null;
+    let liveAfter = null;
     for (let cycle = 0; cycle < 3; cycle += 1) {
       for (const id of ids) {
         const custom = game.store.data.custom;
-        game.player.setCharacter(getCharacter(id, custom), id === 'custom' ? custom : undefined);
+        const previousCompanions = [...game.player.companions.group.children];
+        const definition = getCharacter(id, custom);
+        game.player.setCharacter(definition, id === 'custom' ? custom : undefined);
+        const expectedCompanions = definition.companion?.count ?? 0;
+        if (game.player.companionDebug.length !== expectedCompanions || game.player.companions.group.children.length !== expectedCompanions || previousCompanions.some((root) => root.parent !== null)) {
+          failures.push({ companionSwap: id, expectedCompanions, actual: game.player.companionDebug.length });
+        }
+        if (expectedCompanions > 0) companionSwaps += 1;
+        game.player.animatePreview(cycle + switches * 0.07, 1 / 60);
+        game.renderer.render(game.scene, game.camera);
+        game.renderer.renderLists.dispose();
+        if (cycle === 0 && id === 'custom') liveBefore = { ...game.renderer.info.memory };
+        if (cycle === 2 && id === 'custom') liveAfter = { ...game.renderer.info.memory };
         const preserved = game.player.position.x === 3 && game.player.position.z === -4
           && game.player.rig.root.rotation.y === 1.1 && game.player.rig.demonGroup.visible
           && game.player.defenseVisual.parent === game.player.rig.root;
@@ -147,10 +176,10 @@ try {
       }
     }
     return {
-      failures, canon: Object.keys(CHARACTERS).length, customCount, npcKinds, switches,
+      failures, canon: Object.keys(CHARACTERS).length, customCount, npcKinds, switches, companionSwaps, liveBefore, liveAfter,
       covered: Object.fromEntries(Object.entries(covered).map(([key, values]) => [key, [...values].sort()])),
       overlayRigs, maxBaseMeshes: Math.max(...maxBaseMeshes), maxVisibleBaseMeshes: Math.max(...visibleBaseMeshes), maxOutlines: Math.max(...outlineCounts), memory: { before, after },
-      streamed: [...streamed].sort(), towerShaders,
+      streamed: [...streamed].sort(), towerShaders, routeDiversity,
     };
   });
 
@@ -160,18 +189,20 @@ try {
     suit: ['modern', 'showman', 'victorian'], tail: ['none', 'serpent', 'spade'],
     wings: ['bat', 'feathered', 'moth', 'none'],
   };
-  assert.equal(result.canon, 11);
+  assert.equal(result.canon, 13);
   assert.equal(result.customCount, 24);
   assert.deepEqual(result.covered, expectedOptions);
   assert.deepEqual(result.npcKinds, ['sinner', 'cannibal', 'drone', 'imp', 'enforcer', 'exorcist']);
-  assert.ok(result.overlayRigs.length >= 7 && result.maxVisibleBaseMeshes <= 56 && result.maxOutlines <= 28, `overlay/batch regression: ${JSON.stringify(result)}`);
+  assert.ok(result.overlayRigs.length >= 7 && result.maxVisibleBaseMeshes <= 56 && result.maxOutlines <= 36, `overlay/batch regression: ${JSON.stringify(result)}`);
   assert.deepEqual(result.memory.after, result.memory.before);
-  assert.equal(result.switches, 36);
+  assert.equal(result.switches, 42);
+  assert.equal(result.companionSwaps, 9);
+  assert.deepEqual(result.liveAfter, result.liveBefore);
   assert.ok(['cannibal', 'drone', 'enforcer', 'imp', 'sinner'].every((kind) => result.streamed.includes(kind)));
   assert.ok(result.towerShaders.length === 4 && result.towerShaders.every(Boolean));
   assert.deepEqual(result.failures, []);
   assert.deepEqual(issues, []);
-  console.log(JSON.stringify({ result, issues, passed: 11 }, null, 2));
+  console.log(JSON.stringify({ result, issues, passed: 13 }, null, 2));
 } finally {
   await browser?.close();
 }

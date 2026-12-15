@@ -36,6 +36,26 @@ export class ProgressionStore {
 
   constructor() {
     this.data = this.load();
+    // Content milestones are derived as well as event-driven: existing saves
+    // immediately receive newly added Overlords their progress already earned.
+    if (this.reconcileMilestoneUnlocks().length > 0) this.commit();
+  }
+
+  private reconcileMilestoneUnlocks(): CharacterId[] {
+    const unlocked: CharacterId[] = [];
+    const grant = (id: CharacterId) => {
+      if (this.data.unlocked.includes(id)) return;
+      this.data.unlocked.push(id);
+      unlocked.push(id);
+    };
+    if (this.data.briefingComplete) grant('vaggie');
+    for (const claimed of this.data.claimed) for (const id of DISTRICTS[claimed]?.unlocks ?? []) grant(id);
+    if (this.data.claimed.length >= 1) grant('husk');
+    if (this.data.power >= 300) grant('velvette');
+    if (this.data.power >= 600) grant('zestial');
+    if (this.data.bestCombo >= 8) grant('angel');
+    if ((this.data.killsByDistrict.vee ?? 0) >= 8) grant('valentino');
+    return unlocked;
   }
 
   private load(): SaveData {
@@ -123,12 +143,8 @@ export class ProgressionStore {
     this.data.claimed.push(id);
     this.data.souls += district.reward.souls;
     this.data.power += this.districtPowerReward(id);
-    for (const character of district.unlocks) {
-      if (this.unlock(character)) unlocked.push(character);
-    }
-    if (this.data.claimed.length === 1 && this.unlock('husk')) unlocked.push('husk');
-    if (this.data.power >= 300 && this.unlock('velvette')) unlocked.push('velvette');
     if (id === 'border') this.data.exterminationSurvived = true;
+    unlocked.push(...this.reconcileMilestoneUnlocks());
     this.commit();
     return unlocked;
   }

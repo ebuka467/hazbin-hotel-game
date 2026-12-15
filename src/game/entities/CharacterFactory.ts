@@ -33,6 +33,8 @@ import { CelMaterial, OutlineMaterial } from '../rendering/CelMaterial';
 import type { CharacterDefinition, CustomCharacterConfig } from '../types';
 import { addIllustratedFace, addNPCFace, applyFabricPattern } from './CharacterFaces';
 import { addCharacterDetails, taperedTube, type CharacterDimensions } from './CharacterDetails';
+import { createHeadGeometry, createShoeGeometry, createTorsoGeometry } from './CharacterGeometry';
+import { animateCharacterRig } from './CharacterAnimation';
 
 let contactTexture: DataTexture | null = null;
 function getContactTexture(): DataTexture {
@@ -70,6 +72,7 @@ export interface RigAnimationState {
   demon: boolean;
   traversal: boolean;
   squash: number;
+  verticalVelocity?: number;
 }
 
 interface PartOptions {
@@ -89,6 +92,11 @@ export class CharacterRig {
   readonly leftArm = new Group();
   readonly rightArm = new Group();
   readonly extraArms: Group[] = [];
+  readonly leftElbow = new Group();
+  readonly rightElbow = new Group();
+  readonly extraElbows: Group[] = [];
+  readonly leftKnee = new Group();
+  readonly rightKnee = new Group();
   readonly leftLeg = new Group();
   readonly rightLeg = new Group();
   readonly weapon = new Group();
@@ -99,8 +107,14 @@ export class CharacterRig {
   readonly ownedTextures = new Set<Texture>();
   readonly ownedGeometries = new Set<BufferGeometry>();
   readonly height: number;
+  characterId: CharacterDefinition['id'] | 'npc' = 'npc';
+  armLength = 1;
+  legLength = 1.1;
+  idleProp: Object3D | null = null;
   antlers: Group | null = null;
   normalWings: Group | null = null;
+  tail: Group | null = null;
+  readonly wristProps: Group[] = [];
   readonly demonOverlays: Object3D[] = [];
   private readonly swayBindings: SwayBinding[] = [];
   private readonly scrollingTextures: { texture: Texture; speed: number }[] = [];
@@ -115,6 +129,8 @@ export class CharacterRig {
     this.visual.add(this.hips, this.demonGroup);
     this.hips.add(this.torsoPivot, this.leftLeg, this.rightLeg);
     this.torsoPivot.add(this.headPivot, this.leftArm, this.rightArm);
+    this.leftArm.add(this.leftElbow); this.rightArm.add(this.rightElbow);
+    this.leftLeg.add(this.leftKnee); this.rightLeg.add(this.rightKnee);
     this.demonGroup.visible = false;
     this.contactMaterial = new MeshBasicMaterial({
       map: getContactTexture(), color: '#100811', transparent: true, opacity: 0.72,
@@ -213,100 +229,18 @@ export class CharacterRig {
     this.materials.forEach((material) => material.setDemon(active ? 1 : 0));
     this.demonOverlays.forEach((overlay) => { overlay.visible = active; });
     if (this.antlers) { const base = this.antlers.userData.baseScale ?? 0.7; this.antlers.scale.setScalar(base * (active ? 2.5 : 1)); }
-    if (this.normalWings) { const base = this.normalWings.userData.baseScale ?? 1; this.normalWings.scale.setScalar(base * (active ? 1.65 : 1)); }
+    if (this.normalWings) {
+      const base = this.normalWings.userData.baseScale ?? 1;
+      const demonScale = this.normalWings.userData.demonScale as [number, number, number] | undefined;
+      if (demonScale) this.normalWings.scale.set(base * (active ? demonScale[0] : 1), base * (active ? demonScale[1] : 1), base * (active ? demonScale[2] : 1));
+      else this.normalWings.scale.setScalar(base * (active ? 1.65 : 1));
+    }
   }
 
   animate(time: number, dt: number, state: RigAnimationState): void {
+    animateCharacterRig(this, state, time, dt);
     const smoothing = 1 - Math.exp(-dt * 20);
-    const walk = time * (8.5 + state.move * 4.5);
-    const stride = Math.sin(walk) * 0.68 * state.move;
     const moving = state.grounded ? state.move : 0;
-    const idle = Math.sin(time * 2.2) * 0.018;
-
-    let torsoY = Math.sin(walk * 0.5) * 0.035 * moving;
-    let torsoX = state.traversal ? 0.22 : 0;
-    let leftArmX = stride;
-    let rightArmX = -stride;
-    let leftArmZ = 0.08;
-    let rightArmZ = -0.08;
-    let headY = Math.sin(time * 1.35) * 0.055;
-    let squash = state.squash;
-
-    if (!state.grounded) {
-      leftArmX = -0.35;
-      rightArmX = -0.35;
-      leftArmZ = 0.35;
-      rightArmZ = -0.35;
-    }
-
-    const p = Math.min(1, Math.max(0, state.progress));
-    const snap = Math.sin(p * Math.PI);
-    if (state.action.startsWith('light')) {
-      const alternate = state.comboStep % 2 === 0 ? 1 : -1;
-      if (alternate > 0) {
-        rightArmX = -1.85 * snap;
-        rightArmZ = -0.65 * snap;
-        leftArmX = 0.45 * snap;
-      } else {
-        leftArmX = -1.75 * snap;
-        leftArmZ = 0.7 * snap;
-        rightArmX = -0.5 * snap;
-      }
-      torsoY = (p - 0.45) * 1.15 * alternate;
-      headY = -torsoY * 0.4;
-      squash += state.comboStep === 3 ? snap * 0.08 : 0;
-    } else if (state.action === 'heavy') {
-      const windup = p < 0.38 ? p / 0.38 : 1 - (p - 0.38) / 0.62;
-      rightArmX = -2.5 * Math.max(0, windup);
-      rightArmZ = -0.35;
-      leftArmX = -1.7 * Math.max(0, windup);
-      torsoY = -0.5 * windup;
-      squash += snap * 0.14;
-    } else if (state.action === 'skill' || state.action === 'ultimate') {
-      leftArmX = -1.45 * snap;
-      rightArmX = -1.65 * snap;
-      leftArmZ = 0.35;
-      rightArmZ = -0.35;
-      torsoX = -0.12 * snap;
-      squash += snap * 0.07;
-    } else if (state.action === 'defense') {
-      leftArmX = -1.1;
-      rightArmX = -1.1;
-      leftArmZ = -0.55;
-      rightArmZ = 0.55;
-      torsoX = -0.08;
-    } else if (state.action === 'hurt') {
-      torsoX = -0.3 * snap;
-      headY = 0.25 * snap;
-    } else if (state.action === 'dead') {
-      this.visual.rotation.z += (1.42 - this.visual.rotation.z) * Math.min(1, dt * 5);
-      this.visual.position.y += (-0.2 - this.visual.position.y) * Math.min(1, dt * 4);
-    }
-
-    if (state.action !== 'dead') {
-      this.visual.rotation.z += (0 - this.visual.rotation.z) * smoothing;
-      this.visual.position.y += (0 - this.visual.position.y) * smoothing;
-    }
-
-    this.leftArm.rotation.x += (leftArmX - this.leftArm.rotation.x) * smoothing;
-    this.rightArm.rotation.x += (rightArmX - this.rightArm.rotation.x) * smoothing;
-    this.leftArm.rotation.z += (leftArmZ - this.leftArm.rotation.z) * smoothing;
-    this.rightArm.rotation.z += (rightArmZ - this.rightArm.rotation.z) * smoothing;
-    this.leftLeg.rotation.x += (-stride - this.leftLeg.rotation.x) * smoothing;
-    this.rightLeg.rotation.x += (stride - this.rightLeg.rotation.x) * smoothing;
-    if (!state.grounded) {
-      this.leftLeg.rotation.x += (-0.35 - this.leftLeg.rotation.x) * smoothing;
-      this.rightLeg.rotation.x += (0.5 - this.rightLeg.rotation.x) * smoothing;
-    }
-    this.extraArms.forEach((arm, index) => {
-      const target = state.action.startsWith('light') ? -1.4 * snap : -stride * (index ? -1 : 1) * 0.7;
-      arm.rotation.x += (target - arm.rotation.x) * smoothing;
-    });
-    this.torsoPivot.rotation.y += (torsoY - this.torsoPivot.rotation.y) * smoothing;
-    this.torsoPivot.rotation.x += (torsoX - this.torsoPivot.rotation.x) * smoothing;
-    this.headPivot.rotation.y += (headY - this.headPivot.rotation.y) * smoothing;
-    this.hips.position.y = this.hips.userData.baseY + Math.abs(Math.sin(walk)) * 0.055 * moving + idle;
-    this.visual.scale.set(1 - squash * 0.38, 1 + squash, 1 - squash * 0.38);
     for (const entry of this.scrollingTextures) entry.texture.offset.y = (time * entry.speed) % 1;
     for (const binding of this.swayBindings) {
       const gust = state.traversal ? 1.9 : 1;
@@ -524,6 +458,9 @@ function addWings(rig: CharacterRig, parent: Group, kind: 'bat' | 'feathered' | 
 }
 
 function addTail(rig: CharacterRig, parent: Group, color: string, serpent = false): void {
+  const tail = new Group();
+  parent.add(tail);
+  rig.tail = tail;
   const curve = new CatmullRomCurve3([
     new Vector3(0, 0.15, -0.18),
     new Vector3(0.18, -0.05, -0.6),
@@ -531,9 +468,9 @@ function addTail(rig: CharacterRig, parent: Group, color: string, serpent = fals
     new Vector3(serpent ? 1.1 : 0.72, serpent ? -0.5 : 0.05, -1.2),
   ]);
   const material = rig.material(color);
-  rig.part(new TubeGeometry(curve, 16, serpent ? 0.12 : 0.045, 7, false), material, parent, { ink: 1.6 });
+  rig.part(new TubeGeometry(curve, 16, serpent ? 0.12 : 0.045, 7, false), material, tail, { ink: 1.6 });
   if (!serpent) {
-    rig.part(heartGeometry(0.28), material, parent, {
+    rig.part(heartGeometry(0.28), material, tail, {
       position: [0.72, 0.05, -1.2], rotation: [0, 0, -0.5], ink: 1.5,
     });
   }
@@ -556,8 +493,8 @@ function addHat(rig: CharacterRig, color: string, bandColor: string, y: number, 
 }
 
 function addWeapon(rig: CharacterRig, id: CharacterDefinition['id'], colors: CharacterDefinition['colors']): void {
-  rig.weapon.position.set(0, -0.82, 0.13);
-  rig.rightArm.add(rig.weapon);
+  rig.weapon.position.set(0, -rig.armLength * 0.52 + 0.07, 0.13);
+  rig.rightElbow.add(rig.weapon);
   const metal = rig.material('#2a1b28', '#ff9aaf');
   const gold = rig.material('#d8aa5d', '#ffe4a1', '#7a4210', 0.1);
   const glow = rig.glow(colors.glow, 1.4);
@@ -587,9 +524,13 @@ function addWeapon(rig: CharacterRig, id: CharacterDefinition['id'], colors: Cha
     });
     rig.part(new ConeGeometry(0.035, 0.2, 6), glow, rig.weapon, { position: [0, -1.32, 0], rotation: [0, 0, Math.PI], outline: false });
   } else if (id === 'angel') {
-    for (const arm of [rig.rightArm, rig.leftArm, ...rig.extraArms.slice(0, 2)]) {
-      rig.part(new BoxGeometry(0.12, 0.16, 0.42), metal, arm, { position: [0, -0.88, 0.2], ink: 1.3 });
-      rig.part(new CylinderGeometry(0.035, 0.035, 0.32, 6), gold, arm, { position: [0, -0.85, 0.48], rotation: [Math.PI / 2, 0, 0], outline: false });
+    for (const arm of [rig.rightElbow, rig.leftElbow, ...rig.extraElbows.slice(0, 2)]) {
+      const gun = new Group();
+      gun.position.set(0, -rig.armLength * 0.48, 0.04);
+      arm.add(gun);
+      rig.wristProps.push(gun);
+      rig.part(new BoxGeometry(0.12, 0.16, 0.42), metal, gun, { position: [0, 0, 0.16], ink: 1.3 });
+      rig.part(new CylinderGeometry(0.035, 0.035, 0.32, 6), gold, gun, { position: [0, 0.015, 0.44], rotation: [Math.PI / 2, 0, 0], outline: false });
     }
   } else if (id === 'husk') {
     for (let i = -1; i <= 1; i += 1) {
@@ -601,6 +542,10 @@ function addWeapon(rig: CharacterRig, id: CharacterDefinition['id'], colors: Cha
       });
     }
   } else if (id === 'pentious') {
+    const cane = new Group(); cane.position.set(0, -rig.armLength * 0.48, 0.04); rig.leftElbow.add(cane);
+    rig.part(new CylinderGeometry(0.022, 0.03, 1.45, 7), gold, cane, { position: [0, -0.42, 0], ink: 1.2 });
+    rig.part(new SphereGeometry(0.12, 10, 7), rig.material(colors.accent, colors.glow), cane, { position: [0, 0.33, 0.02], scale: [1.25, 0.85, 0.55], ink: 1.2 });
+    rig.part(new SphereGeometry(0.025, 6, 5), glow, cane, { position: [0, 0.35, 0.085], scale: [1.8, 0.55, 0.3], outline: false });
     rig.part(new CylinderGeometry(0.14, 0.19, 0.7, 10), metal, rig.weapon, { position: [0, 0, 0.22], rotation: [Math.PI / 2, 0, 0], ink: 1.5 });
     rig.part(new TorusGeometry(0.17, 0.035, 6, 12), glow, rig.weapon, { position: [0, 0, 0.58], outline: false });
   } else if (id === 'velvette') {
@@ -637,15 +582,22 @@ export function createCharacterRig(definition: CharacterDefinition, custom?: Cus
   return externalRigResolver?.(definition, custom) ?? createProceduralCharacterRig(definition, custom);
 }
 
+function slenderShoulder(id: CharacterDefinition['id']): boolean {
+  return ['alastor', 'zestial', 'vox', 'carmilla'].includes(id);
+}
+
 function createProceduralCharacterRig(definition: CharacterDefinition, custom?: CustomCharacterConfig): CharacterRig {
   const { id, colors } = definition;
-  const tall = ['alastor', 'angel', 'valentino', 'pentious', 'vox'].includes(id);
+  const towering = id === 'zestial';
+  const tall = ['alastor', 'angel', 'valentino', 'pentious', 'vox', 'carmilla'].includes(id);
   const petite = id === 'velvette';
-  const legLength = tall ? 1.3 : petite ? 0.98 : 1.1;
-  const torsoHeight = tall ? 1.18 : 1.05;
-  const hipsY = legLength + 0.17;
-  const headY = torsoHeight + 0.53;
-  const rig = new CharacterRig(hipsY + headY + 0.48);
+  const legLength = towering ? 1.62 : id === 'carmilla' ? 1.5 : tall ? 1.43 : petite ? 1.08 : 1.22;
+  const torsoHeight = towering ? 1.32 : tall ? 1.2 : petite ? 1 : 1.08;
+  const hipsY = legLength + 0.18;
+  const headY = torsoHeight + (id === 'carmilla' ? 0.71 : towering ? 0.68 : 0.61);
+  const rig = new CharacterRig(hipsY + headY + 0.44);
+  rig.characterId = id;
+  rig.legLength = legLength;
   rig.hips.position.y = hipsY;
   rig.hips.userData.baseY = hipsY;
 
@@ -658,14 +610,12 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
 
   // Sharp-shouldered suit block and tapered waist. Geometry is intentionally
   // faceted so cel bands read like painted animation cels rather than plastic.
-  rig.part(new CylinderGeometry(0.39, 0.29, torsoHeight, 8), primary, rig.torsoPivot, {
-    position: [0, torsoHeight * 0.5, 0], scale: [1.12, 1, 0.72], ink: 2.2,
-  });
+  rig.part(createTorsoGeometry(torsoHeight, id), primary, rig.torsoPivot, { ink: 2.2 });
   rig.part(new BoxGeometry(0.2, torsoHeight * 0.66, 0.035), secondary, rig.torsoPivot, {
-    position: [0, torsoHeight * 0.57, 0.275], outline: false,
+    position: [0, torsoHeight * 0.57, 0.265], outline: false,
   });
   // Angular lapels and bow tie.
-  for (const side of [-1, 1]) {
+  if (!['carmilla', 'zestial'].includes(id)) for (const side of [-1, 1]) {
     rig.part(new BoxGeometry(0.14, 0.58, 0.04), id === 'lucifer' ? accent : secondary, rig.torsoPivot, {
       position: [side * 0.14, torsoHeight * 0.72, 0.292], rotation: [0, 0, side * -0.32], outline: false,
     });
@@ -692,36 +642,55 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
 
   // Limbs use pivots at the joint, allowing snappy procedural animation now and
   // direct replacement with AnimationMixer clips when a GLB/FBX rig is supplied.
-  const setupLeg = (leg: Group, side: number) => {
-    leg.position.set(side * 0.2, 0, 0);
-    rig.part(new CapsuleGeometry(0.105, legLength - 0.28, 4, 8), secondary, leg, {
-      position: [0, -legLength * 0.49, 0], ink: 1.7,
+  const legCloth = id === 'carmilla' ? rig.material('#2a242d', '#b74b64') : id === 'zestial' ? primary : secondary;
+  const shoeMaterial = id === 'carmilla' ? rig.material('#f3eee7', colors.glow, '#fff0e8', 0.16) : legCloth;
+  const setupLeg = (leg: Group, knee: Group, side: number) => {
+    const upper = legLength * 0.5;
+    const lower = legLength - upper;
+    leg.position.set(side * (id === 'zestial' ? 0.15 : 0.18), 0, 0);
+    knee.position.set(0, -upper, 0);
+    rig.part(new CylinderGeometry(0.115, id === 'carmilla' ? 0.085 : 0.095, upper * 0.94, 8), legCloth, leg, {
+      position: [0, -upper * 0.48, 0], ink: 1.65,
     });
-    rig.part(new BoxGeometry(0.22, 0.15, 0.42), secondary, leg, {
-      position: [0, -legLength - 0.05, 0.09], ink: 1.7,
+    rig.part(new SphereGeometry(0.092, 8, 6), legCloth, knee, { scale: [0.9, 0.78, 0.86], outline: false });
+    rig.part(new CylinderGeometry(0.095, id === 'carmilla' ? 0.055 : 0.068, lower * 0.92, 8), legCloth, knee, {
+      position: [0, -lower * 0.47, 0], ink: 1.55,
+    });
+    rig.part(createShoeGeometry(id === 'zestial' ? 0.18 : 0.21, 0.14, id === 'carmilla' ? 0.53 : 0.47, id === 'carmilla'), shoeMaterial, knee, {
+      position: [0, -lower - 0.045, 0.1], ink: 1.65,
     });
   };
-  setupLeg(rig.leftLeg, -1);
-  setupLeg(rig.rightLeg, 1);
+  setupLeg(rig.leftLeg, rig.leftKnee, -1);
+  setupLeg(rig.rightLeg, rig.rightKnee, 1);
 
-  const armLength = tall ? 1.12 : 0.96;
-  const setupArm = (arm: Group, side: number, y: number, z = 0) => {
-    arm.position.set(side * 0.49, y, z);
-    rig.part(new CapsuleGeometry(0.09, armLength - 0.25, 4, 8), primary, arm, {
-      position: [0, -armLength * 0.45, 0], ink: 1.6,
+  const armLength = towering ? 1.38 : tall ? 1.18 : petite ? 0.98 : 1.06;
+  rig.armLength = armLength;
+  const setupArm = (arm: Group, elbow: Group, side: number, y: number, z = 0) => {
+    const upper = armLength * 0.48;
+    const lower = armLength - upper;
+    arm.position.set(side * (slenderShoulder(id) ? 0.43 : 0.47), y, z);
+    elbow.position.set(0, -upper, 0);
+    rig.part(new CylinderGeometry(0.098, 0.073, upper * 0.94, 8), primary, arm, {
+      position: [0, -upper * 0.48, 0], ink: 1.55,
     });
-    rig.part(new SphereGeometry(0.12, 10, 8), skin, arm, {
-      position: [0, -armLength * 0.93, 0], scale: [0.86, 1.12, 0.82], ink: 1.4,
+    rig.part(new SphereGeometry(0.073, 8, 6), primary, elbow, { scale: [0.95, 0.8, 0.9], outline: false });
+    rig.part(new CylinderGeometry(0.074, 0.052, lower * 0.9, 8), primary, elbow, {
+      position: [0, -lower * 0.45, 0], ink: 1.45,
+    });
+    rig.part(new SphereGeometry(0.105, 10, 7), skin, elbow, {
+      position: [0, -lower * 0.94, 0.015], scale: [0.74, id === 'carmilla' ? 1.5 : 1.22, 0.66], ink: 1.35,
     });
   };
-  setupArm(rig.leftArm, -1, torsoHeight * 0.87);
-  setupArm(rig.rightArm, 1, torsoHeight * 0.87);
-  if (id === 'angel' || custom?.archetype === 'arachnid') {
+  setupArm(rig.leftArm, rig.leftElbow, -1, torsoHeight * 0.87);
+  setupArm(rig.rightArm, rig.rightElbow, 1, torsoHeight * 0.87);
+  if (id === 'angel' || id === 'zestial' || custom?.archetype === 'arachnid') {
     for (const side of [-1, 1]) {
       const arm = new Group();
+      const elbow = new Group();
       rig.torsoPivot.add(arm);
-      setupArm(arm, side, torsoHeight * 0.57, -0.03);
+      setupArm(arm, elbow, side, torsoHeight * 0.56, -0.04);
       rig.extraArms.push(arm);
+      rig.extraElbows.push(elbow);
     }
   }
 
@@ -743,13 +712,17 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
       rig.part(new SphereGeometry(0.045, 8, 6), rig.glow(colors.glow, 1.5), rig.headPivot, { position: [side * 0.32, 0.72, 0], outline: false });
     }
   } else {
-    const headRadius = id === 'pentious' ? 0.4 : 0.43;
-    const headScale: [number, number, number] = id === 'pentious' ? [0.82, 1.22, 0.82] : [0.9, 1.04, 0.8];
-    rig.part(new SphereGeometry(headRadius, 24, 18), skin, rig.headPivot, {
+    const headRadius = id === 'carmilla' ? 0.36 : id === 'zestial' ? 0.365 : id === 'pentious' ? 0.38 : 0.39;
+    const headScale: [number, number, number] = id === 'pentious' ? [0.84, 1.2, 0.84]
+      : id === 'zestial' ? [0.8, 1.15, 0.77]
+        : id === 'carmilla' ? [0.82, 1.1, 0.78]
+          : id === 'angel' ? [0.96, 1.02, 0.84]
+            : id === 'husk' ? [1, 0.98, 0.85] : [0.88, 1.09, 0.8];
+    rig.part(createHeadGeometry(headRadius, id), skin, rig.headPivot, {
       scale: headScale, ink: 2.1,
     });
     addFace(rig, definition, headRadius, headScale, custom);
-    if (!['rosie', 'pentious', 'husk'].includes(id)) {
+    if (!['rosie', 'pentious', 'husk', 'carmilla', 'zestial'].includes(id)) {
       rig.part(new SphereGeometry(0.44, 12, 10), hair, rig.headPivot, {
         position: [0, 0.08, -0.095], scale: [0.96, 0.96, 0.74], ink: 1.8,
       });
@@ -774,7 +747,7 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
     }
     // Graphic bangs sit in front of the hair shell and do not receive ink that
     // could bleed into the eyes.
-    if (!['charlie', 'vaggie', 'alastor', 'lucifer'].includes(id)) for (const side of [-1, 0, 1]) {
+    if (!['charlie', 'vaggie', 'alastor', 'lucifer', 'carmilla', 'zestial'].includes(id)) for (const side of [-1, 0, 1]) {
       rig.part(new ConeGeometry(0.13, 0.34, 5), hair, rig.headPivot, {
         position: [side * 0.16, 0.27 - Math.abs(side) * 0.03, 0.245], rotation: [0.38, 0, Math.PI + side * 0.22], outline: false,
       });
@@ -791,6 +764,14 @@ function createProceduralCharacterRig(definition: CharacterDefinition, custom?: 
   if (id === 'lucifer') {
     const hat = addHat(rig, '#f3ecdc', '#a72840', 0.36);
     rig.part(new SphereGeometry(0.075, 8, 6), accent, hat, { position: [0.08, 0.25, 0.35], outline: false });
+  }
+  if (id === 'zestial') {
+    const hat = addHat(rig, '#151a17', '#34463a', 0.46);
+    hat.scale.set(0.88, 1.55, 0.88);
+    rig.part(new BoxGeometry(0.18, 0.22, 0.025), rig.material('#777d74'), hat, { position: [-0.08, 0.27, 0.345], rotation: [0, 0, -0.08], outline: false });
+    rig.part(new SphereGeometry(0.075, 8, 6), rig.material('#a4a79b'), hat, { position: [0.1, 0.1, 0.37], scale: [1, 0.85, 0.3], outline: false });
+    const feather = new Group(); feather.position.set(0.3, 0.36, 0); feather.rotation.z = -0.42; hat.add(feather);
+    for (let i = 0; i < 5; i += 1) rig.part(new ConeGeometry(0.055 - i * 0.005, 0.19, 5), i % 2 ? accent : rig.glow(colors.glow, 0.9), feather, { position: [0, i * 0.13, 0], outline: false });
   }
   if (id === 'rosie') {
     const hat = addHat(rig, '#e7d9c8', '#26151e', 0.34, true);

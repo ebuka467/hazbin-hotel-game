@@ -1,6 +1,6 @@
 # Pride Ring Level Bible, Encounters & Combat Specification
 
-Executable sources: `src/game/data/districts.ts`, `src/game/data/characters.ts`, `src/game/world/World.ts`, `src/game/world/SignalTower.ts`, `src/game/entities/{Player,NPC}.ts`, and `src/game/Game.ts`.
+Executable sources: `src/game/data/districts.ts`, `src/game/data/characters.ts`, `src/game/world/World.ts`, `src/game/world/SignalTower.ts`, `src/game/entities/{Player,CompanionSystem,CharacterAnimation,NPC}.ts`, `src/game/data/combos.ts`, and `src/game/Game.ts`.
 
 ---
 
@@ -114,7 +114,7 @@ Native ports should add hardware occlusion/HLOD as specified in `UNITY_UE5_PORTI
 | Player start | `(0,0,13)`, facing Hotel |
 | Hotel civilians | 6 around radius **19 m**, centered Z **+3 m** |
 | Title showcase | Charlie at `(2.2,0,16)`, scale **1.9**; camera `(0,4.4,34)` → `(-4.8,8.2,-12)`, FOV **51°** |
-| Roster/creator showcase | `(0,0,8)`, scale **1.12**; preview camera `(0,3.4,16.4)` → `(0,1.9,8)`, FOV **44°** |
+| Roster/creator showcase | `(0,0,8)`, scale **1.12**; preview camera `(0,4.0,17.7)` → `(0,2.5,8)`, FOV **45°** (includes Zestial’s hat and demon antlers) |
 
 The Hotel is a safe exterior hub in this vertical slice: the lobby/bar functions are represented by the front-door composition, Husk/Vaggie actors, and contract board without a separate loading screen. A native expansion can stream an interior data layer through the open doors while preserving the exterior plaza coordinates.
 
@@ -205,15 +205,17 @@ Resulting relay guard HP: **84 / 106 / 128 / 150**; lieutenant HP: **355 / 420 /
 | Simulation step | **1/60 s** |
 | Input buffer | **190 ms** |
 | Coyote time | **120 ms** |
-| Light durations | **0.29 / 0.30 / 0.34 / 0.47 s** (Demon ÷1.30) |
-| Light contact | **38%** of steps 1–3; **46%** of step 4 |
-| Light chain continuation window | **550 ms** after non-finisher |
+| Light durations | **0.29 / 0.30 / 0.34 / 0.47 / 0.58 s** (Demon ÷1.30) |
+| Light contact | **38%** of steps 1–3; **46%** of steps 4–5 |
+| Light chain continuation window | **550 ms** after beats 1–3; **720 ms** after beat 4; beat 5 closes the route |
 | Combo queue opens | At **80% of contact time** (`actionTime >= hitTime*0.8`) |
 | Post-hit cancel | Contact fired and `actionTime > hitTime + 45 ms` |
+| Heavy branch | K during/recovering from beats 2–4: **0.56 s**, contact **40%**, damage **×1.16 / ×1.24 / ×1.32**; J within **700 ms** resumes the next light |
+| Showstopper | Beat 5: **4.5 m** wide query, **10.5** knockback / **4.5** launch / **0.7 s** stun + kit-specific effect and full companion recall |
 | Heavy duration / contact | **0.64 s / 44%** (Demon **0.50 s**) |
 | Skill duration / contact | **0.72 s / 0.27 s** |
 | Ultimate activation / blast | **1.00 s / 0.32 s**, invulnerable **1.10 s** |
-| Light range | **3.15 m**, finisher/Demon **3.8 m**; soft facing within **5.2 m** |
+| Light range | **3.15 m**, beat 4/Demon **3.8 m**, beat 5 **4.5 m**; soft facing within **5.2 m** |
 | Heavy range / launch | **3.5 m** query, **8.4 m/s** launch (Demon **10.5**) |
 | Hit-stop | Light **42 ms**, critical **75 ms**, launch **85 ms**; Velvette marked **95 / 120 ms** |
 | Combo timer | **3.5 s** after hit (Velvette decays at 60% rate) |
@@ -230,11 +232,23 @@ Cancel priority when actionable: **Ultimate (if 100) → Defense → Skill → H
 |---|---:|---|
 | `teleport` (Alastor, Angel, TV/arachnid custom) | 0.36 s | Dash **6.5 m** at 32 m/s; invulnerable action+0.10 s; static burst |
 | `glitch` (Vox, Velvette) | 0.36 s | Dash **8 m** at 40 m/s; invulnerable; contact ticks deal **14** + **0.9 s** stun once per target threshold |
-| `counter` (Rosie, Valentino, Vaggie, other customs) | 0.68 s | **0.34 s** perfect window; melee within 5.5 m takes counter damage (**38 Rosie / 28 others**) + **1.5 s** stun |
+| `counter` (Rosie, Valentino, Vaggie, Carmilla, other customs) | 0.68 s | **0.34 s** perfect window; melee within 5.5 m takes counter damage (**38 Rosie / 36 Carmilla / 28 others**) + **1.5 s** stun |
 | `shield` (Charlie, Pentious) | 1.15 s | **0.28 s** perfect parry; non-AoE held block takes **22% chip** but cannot reduce below 1 HP; 0.22 s block invulnerability |
-| `barrier` (Lucifer, Husk) | 0.90 s | **0.55 s** perfect/reflect window; reflected projectile velocity **×−1.4**, damage **×1.6**, gold ownership swap |
+| `barrier` (Lucifer, Husk, Zestial) | 0.90 s | **0.55 s** perfect/reflect window; reflected projectile velocity **×−1.4**, damage **×1.6**, gold ownership swap |
 
 Perfect defense grants **18 ultimate** (before Border modifier), **13 style**, and healing (**Rosie 22**, **Charlie 14**, others **5**). Rosie also resets the light string. Enemy AoE ignores non-perfect shield chip protection; dodging/reflect timing matters.
+
+### Persistent soul-contract companions
+
+`Player` owns one `CompanionSystem` and rebuilds/disposes it on fighter swap. Units use full procedural cel/ink rigs, world collision, formation offsets, independent target/cooldown state, and the same outline setting as the player. AI flows `following → hunting → winding → attacking → recovering → regrouping`; recent player hits establish a **3 s focus target**, while idle contracts acquire nearby live enemies. Light beats 3–4 issue combo assists; beat 5, skill, ultimate, and heavy branches issue group/showstopper assists. A showstopper recalls recovering units as well as ready units, but never interrupts a unit already in its damaging attack state.
+
+| Contract | Units | Autonomous / synchronized behavior |
+|---|---:|---|
+| Vox — Shok.wav | 1 | Hover-swims in formation, telegraphed breach bites (**16** normal / **25** showstopper), **20%** bonus vs marked prey, chain lightning to nearby rivals |
+| Alastor — Little Shadow Crew | 3 | Staggered shadow pounces (**6** auto / **8** combo / **10** showstopper) alternating with homing voodoo sparks |
+| Sir Pentious — Frank & Egg Boiz | 3 | Hopping formation, popgun volleys (**5**, Frank **6**; **7** combo), and showstopper ballistic shells with **9** AoE damage + poison/stun; signatures also shell the impact zone |
+
+The HUD readout derives from live unit state (following, acquiring, winding, attacking, recovering, or regrouping), aggregate attack count, and normalized cooldown—not a decorative timer.
 
 ### Style ranks
 
@@ -246,36 +260,40 @@ Exact thresholds/labels are owned by `Player.style`; keep UI rank order **D → 
 
 ## 5. Playable kit balance table
 
-Values below are base before district upgrades, crits, passives, and Full Demon. All kits implement Light ×4, Heavy launcher, E signature, Q defense, Shift traversal, and R Full Demon.
+Values below are base before district upgrades, crits, passives, and Full Demon. All kits implement Light ×5, three cancelable heavy branches, raw Heavy launcher, E signature, Q defense, Shift traversal, and R Full Demon.
 
-| ID | HP / Move / Traverse | Light `[1,2,3,4]` / Heavy | Signature (cooldown, base damage) | Defense (cooldown) | Full Demon duration |
+| ID | HP / Move / Traverse | Light `[1,2,3,4,5]` / Heavy | Signature (cooldown, base damage) | Defense (cooldown) | Full Demon duration |
 |---|---|---|---|---|---:|
-| Charlie | 150 / 8.2 / 15.8 | `[11,12,15,24]` / 31 | Fireworks: 6.0 s, 40 + 8 homing rockets + aura | Shield, 3.5 s | 13 s |
-| Alastor | 125 / 7.8 / 16.5 | `[10,12,14,23]` / 33 | Tendrils: 7.0 s, 46 AoE/pull/stun | Static teleport, 2.4 s | 14 s |
-| Lucifer | 145 / 8.8 / 19.0 | `[12,14,16,26]` / 35 | 5 golden meteors: 7.5 s, 54 primary + blasts | Six-wing reflect barrier, 3.2 s | 15 s |
-| Vox | 135 / 8.4 / 19.5 | `[10,13,14,25]` / 32 | Hypnosis cable cone: 7.0 s, 38 + 2 homing shark drones | Glitch dash, 2.2 s | 14 s |
-| Rosie | 155 / 8.0 / 15.5 | `[11,12,16,22]` / 30 | Charm + 5-diner swarm: 8.0 s, 36 + homing hits | Draining counter, 2.8 s | 13 s |
-| Valentino | 140 / 7.8 / 16.8 | `[10,12,15,24]` / 32 | Acid cone: 7.0 s, 42 + 5 s poison/2.5 s slow | Moth-smoke counter, 2.9 s | 13 s |
-| Velvette | 120 / 9.2 / 20.0 | `[9,11,14,23]` / 29 | Viral flash: 6.5 s, 35 + 7 s mark | Holographic glitch, 2.1 s | 12 s |
-| Vaggie | 145 / 8.6 / 17.5 | `[12,13,16,25]` / 34 | Piercing angelic spear: 5.5 s, 62 + launch | Spear counter, 2.5 s | 12 s |
-| Angel | 125 / 9.0 / 19.0 | `[9,10,13,22]` / 29 | Piercing web + 7-round fan: 6.0 s, 18 web + 9/round | Web-vault teleport, 2.2 s | 13 s |
-| Husk | 140 / 8.4 / 17.0 | `[11,12,15,25]` / 33 | 5 piercing cards: 6.0 s, 23.04/card + suit crits | Card reflect barrier, 2.8 s | 13 s |
-| Pentious | 160 / 7.5 / 16.0 | `[12,13,15,26]` / 35 | 20 m death ray + Egg Boi shots: 8.0 s, 58 | Egg Boi shield, 3.6 s | 14 s |
-| Custom | 145 / 8.5 / 18.0 | `[11,12,15,25]` / 33 | Archetype table below | Teleport (TV/arachnid) or counter, 2.5 s | 13 s |
+| Charlie | 150 / 8.2 / 15.8 | `[11,12,15,24,34]` / 31 | Fireworks: 6.0 s, 40 + 8 homing rockets + aura | Shield, 3.5 s | 13 s |
+| Alastor | 125 / 7.8 / 16.5 | `[10,12,14,23,33]` / 33 | Tendrils: 7.0 s, 46 AoE/pull/stun | Static teleport, 2.4 s | 14 s |
+| Lucifer | 145 / 8.8 / 19.0 | `[12,14,16,26,36]` / 35 | 5 golden meteors: 7.5 s, 54 primary + blasts | Six-wing reflect barrier, 3.2 s | 15 s |
+| Vox | 135 / 8.4 / 19.5 | `[10,13,14,25,35]` / 32 | Hypnosis cable cone: 7.0 s, 38 + 2 homing shark drones | Glitch dash, 2.2 s | 14 s |
+| Rosie | 155 / 8.0 / 15.5 | `[11,12,16,22,32]` / 30 | Charm + 5-diner swarm: 8.0 s, 36 + homing hits | Draining counter, 2.8 s | 13 s |
+| Valentino | 140 / 7.8 / 16.8 | `[10,12,15,24,34]` / 32 | Acid cone: 7.0 s, 42 + 5 s poison/2.5 s slow | Moth-smoke counter, 2.9 s | 13 s |
+| Velvette | 120 / 9.2 / 20.0 | `[9,11,14,23,33]` / 29 | Viral flash: 6.5 s, 35 + 7 s mark | Holographic glitch, 2.1 s | 12 s |
+| Vaggie | 145 / 8.6 / 17.5 | `[12,13,16,25,35]` / 34 | Piercing angelic spear: 5.5 s, 62 + launch | Spear counter, 2.5 s | 12 s |
+| Angel | 125 / 9.0 / 19.0 | `[9,10,13,22,32]` / 29 | Piercing web + 7-round fan: 6.0 s, 18 web + 9/round | Web-vault teleport, 2.2 s | 13 s |
+| Husk | 140 / 8.4 / 17.0 | `[11,12,15,25,35]` / 33 | 5 piercing cards: 6.0 s, 23.04/card + suit crits | Card reflect barrier, 2.8 s | 13 s |
+| Pentious | 160 / 7.5 / 16.0 | `[12,13,15,26,36]` / 35 | 20 m death ray + Egg Boi shots: 8.0 s, 58 | Egg Boi shield, 3.6 s | 14 s |
+| Carmilla | 140 / 9.1 / 19.6 | `[10,12,14,21,34]` / 33 | Ribbon Dance: 6.2 s, 46 AoE ×3 arcs | Poise counter, 2.35 s | 13 s |
+| Zestial | 170 / 7.4 / 17.6 | `[13,14,17,25,37]` / 38 | Emerald Execration: 8.0 s, 52 AoE + slow/flee | Cloak reflect barrier, 3.3 s | 15 s |
+| Custom | 145 / 8.5 / 18.0 | `[11,12,15,25,35]` / 33 | Archetype table below | Teleport (TV/arachnid) or counter, 2.5 s | 13 s |
 
 ### Passive implementation checklist
 
-- **Charlie:** completed four-hit string heals `7 + 2×targets`.
-- **Alastor:** finisher echoes a 3-tendril portal for **12** bonus damage to surrounding enemies; Demon finishers add follow-ups.
-- **Lucifer:** airborne damage **×1.25**; extra air jump/glide; Demon follow-ups call a **16-damage** meteor dive.
-- **Vox:** stunned targets take **×1.20** from his attacks; cable whip arcs and shark drones reinforce broadcast control.
+- **Charlie:** hit four heals `7 + 2×targets`; hit five heals `10 + 2×targets` and launches 3 homing fireworks (5 in Demon).
+- **Alastor:** hit four echoes a 3-tendril portal for **12** bonus damage to surrounding enemies; Demon beat four adds follow-ups; beat five opens a larger 14-damage portal and recalls all three Little Shadows.
+- **Lucifer:** airborne damage **×1.25**; extra air jump/glide; Demon follow-ups call a **16-damage** meteor dive; hit five adds golden sky pillars.
+- **Vox:** stunned targets take **×1.20** from his attacks; cable whip arcs and Shok.wav reinforce broadcast control; hit five calls an electric breach and sky lightning.
 - **Rosie:** perfect counter heals **22** and resets light-string progress.
 - **Valentino:** poisoned enemies drop **×1.25** souls.
 - **Velvette:** combo/style timers decay at **60%**; marked hits extend hit-stop to **95 ms** (**120 ms** launch).
 - **Vaggie:** airborne/launched targets take **×1.20**.
 - **Angel:** fourth-hit finisher fires one free **15-damage** ranged follow-up, independent of target count.
 - **Husk:** every hit has **15%** double-damage chance (**50%** in Demon).
-- **Pentious:** every signature deploys a bonus **16-damage** Egg Boi shot.
+- **Pentious:** Frank and two Egg Boiz persist; every signature adds a bonus **16-damage** shot and squad shelling, while hit five recalls the full artillery squad.
+- **Carmilla:** **×1.55** damage to exorcists; one extra air jump; hit five refunds **1.2 s** defense cooldown; branch hits spin through a 4.5 m radius.
+- **Zestial:** **×1.20** damage to slowed/fleeing enemies; conjuration slows **4.5 s** and causes **2.4 s** flee; cloak glide/barrier; hit five leaves a detonating spider sigil.
 - **Custom:** newly signed contracts grant **×1.10 Power**, rounded to nearest integer.
 
 ### Custom archetype signatures
@@ -299,7 +317,7 @@ Creator combinatorics: **6 archetypes × 4 horn sets × 4 wing sets × 3 tails �
 2. **Prologue — “A Little Hotel Orientation”:** Charlie’s optimistic redevelopment pitch collides with Vaggie’s logistics and Husk’s pessimism. Completion unlocks Vaggie and 50 souls.
 3. **Turf-war route:** Downtown → Cannibal Town → Vee Tower → Weapons Sector is the recommended threat ramp, not a hard gate. Each first discovery plays one district intro; each claim has a character-specific clear line.
 4. **Broadcast antagonism:** Vee propaganda, static hit post FX, news tickers, and reactive filming make the city feel like an audience.
-5. **Finale — Extermination Border:** gold/white Heaven palette breaks the crimson world; six timed wave cards escalate to Vanguard; Lucifer’s unlock closes the free canon roster arc.
+5. **Finale — Extermination Border:** gold/white Heaven palette breaks the crimson world; six timed wave cards escalate to Vanguard; Lucifer’s unlock and the 600-Power Zestial milestone close the free canon roster arc.
 6. **Postgame:** all-turf free roam, feat cleanup (Valentino/Velvette/Angel), upgrades, creator builds, and repeatable Extermination drills.
 
 Writing rules: keep each combat bark under ~2.5 seconds when voiced; do not bark more often than every **4–5 s**. Charlie is earnest/show-tune momentum; Alastor speaks in archaic radio-show courtesy; Vox in modern tech/media jargon; Rosie in immaculate cannibal hospitality; Angel in abrasive innuendo; Husk in exhausted gambler shorthand; Lucifer in theatrical royal showmanship. Original dialogue only—no episode transcript dumping.
@@ -311,10 +329,10 @@ Writing rules: keep each combat bark under ~2.5 seconds when voiced; do not bark
 | Area | Required pass |
 |---|---|
 | First run | New save spawns at Hotel; only Charlie/custom selectable; Vaggie marker and F/touch briefing work |
-| Traversal | WASD/arrow parity, sprint kits, coyote ledge jump, Lucifer/custom air jump, eligible glide, road travel between all six districts |
-| Combat | Four buffered hits, launcher/juggle, every signature, every defense/reflect/counter, Full Demon timer/end, style/combo reset on damage |
+| Traversal | WASD/arrow parity, sprint kits, coyote ledge jump, Lucifer/Carmilla/custom air jump, eligible glide, road travel between all six districts |
+| Combat | Five buffered hits with distinct poses, all three K-branch/J-resume depths, launcher/juggle, every signature, every defense/reflect/counter, Full Demon timer/end, style/combo reset on damage |
 | Contracts | Guarded tower rejects damage; zero guards drops shield; destruction spawns one lieutenant; claim grants exact rewards/buff/unlock |
-| Side unlocks | 8 Vee kills → Valentino; 8-hit combo → Angel; 300 Power → Velvette; first turf → Husk |
+| Side unlocks | 8 Vee kills → Valentino; 8-hit combo → Angel; 300 Power → Velvette; 600 Power → Zestial; Carmine → Pentious + Carmilla; first turf → Husk |
 | Extermination | Six waves, leaving fails, death fails, retry works, first clear unlocks Lucifer, replay pays 100 souls |
 | Creator | Every module updates live 3D rig/outline/demon layer; palette persists; Sign & Deploy uses selected archetype skill |
 | Screens | Title → roster/creator → play; pause/map preview restores exact position/yaw; 800 px-high desktop keeps Deploy visible; mobile safe areas |

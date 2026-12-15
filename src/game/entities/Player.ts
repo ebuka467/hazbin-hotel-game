@@ -16,6 +16,8 @@ import type { VFXSystem } from '../systems/VFXSystem';
 import type { World } from '../world/World';
 import type { ActionName, CharacterDefinition, CustomCharacterConfig } from '../types';
 import { createCharacterRig, type CharacterRig } from './CharacterFactory';
+import { getComboRoute } from '../data/combos';
+import { CompanionSystem } from './CompanionSystem';
 import type { NPC, NPCManager } from './NPC';
 
 type PlayerAction = 'idle' | 'light' | 'heavy' | 'skill' | 'defense' | 'ultimate' | 'hurt' | 'dead';
@@ -38,7 +40,8 @@ export interface PlayerCallbacks {
   onBark: () => void;
 }
 
-const LIGHT_DURATIONS = [0.29, 0.3, 0.34, 0.47];
+const LIGHT_DURATIONS = [0.29, 0.3, 0.34, 0.47, 0.58];
+const MAX_COMBO_STEP = 4;
 const ACTION_BUFFER = 0.19;
 
 export class Player {
@@ -54,6 +57,8 @@ export class Player {
   combo = 0;
   comboTimer = 0;
   styleScore = 0;
+  /** Monotonic action id used by companions and animation/VFX event hooks. */
+  actionSequence = 0;
   hitStatic = 0;
   damageFlash = 0;
   dead = false;
@@ -69,6 +74,7 @@ export class Player {
   private comboStep = 0;
   private comboWindow = 0;
   private comboQueued = false;
+  private heavyBranch = 0;
   private readonly buffers = new Map<ActionName, number>();
   private verticalVelocity = 0;
   private coyote = 0.12;
@@ -83,6 +89,9 @@ export class Player {
   private demonPulse = 0;
   private barkCooldown = 0;
   private lastAttackKind = '';
+  private assistTarget: NPC | null = null;
+  private assistTargetTimer = 0;
+  private readonly companions: CompanionSystem;
   private readonly defenseVisual = new Group();
   private readonly defenseMaterial: MeshBasicMaterial;
 
@@ -125,6 +134,10 @@ export class Player {
     this.defenseVisual.position.set(0, 1.45, 0.95);
     this.defenseVisual.visible = false;
     this.rig.root.add(this.defenseVisual);
+    this.companions = new CompanionSystem(scene, world, npcs, vfx, audio, {
+      damage: (npc, amount, options) => { this.hitEnemy(npc, amount, { ...options, attackKind: 'companion' }); },
+    });
+    this.companions.configure(definition.companion, true, this.position, this.rig.root.rotation.y);
   }
 
   get position(): Vector3 {
@@ -137,7 +150,34 @@ export class Player {
   }
 
   get currentAction(): string {
-    return this.action === 'light' ? `light${this.comboStep}` : this.action;
+    if (this.action === 'light') return `light${this.comboStep}`;
+    if (this.action === 'heavy' && this.heavyBranch > 0) return `branch${this.heavyBranch}`;
+    return this.action;
+  }
+
+  get actionProgress(): number {
+    return this.actionDuration > 0 ? Math.min(1, this.actionTime / this.actionDuration) : 0;
+  }
+
+  get combatSnapshot() {
+    const route = getComboRoute(this.definition.id);
+    const chaining = this.action === 'light' || (this.action === 'idle' && this.comboWindow > 0);
+    const nextStep = this.action === 'light' ? this.comboStep : Math.min(MAX_COMBO_STEP, this.comboStep + 1);
+    const moveName = this.action === 'light' ? route.moves[this.comboStep]
+      : this.action === 'heavy' && this.heavyBranch > 0 ? route.branch.name
+        : this.action === 'heavy' ? this.definition.heavy.name
+          : this.action === 'skill' ? this.definition.skill.name
+            : this.action === 'defense' ? this.definition.defense.name
+              : this.action === 'ultimate' ? this.definition.ultimate.name
+                : chaining ? `Next: ${route.moves[nextStep]}` : route.moves[0];
+    return {
+      action: this.currentAction,
+      moveName,
+      comboStep: chaining ? nextStep : -1,
+      comboWindow: this.comboWindow > 0,
+      branchReady: (this.action === 'light' || (this.action === 'idle' && this.comboWindow > 0)) && this.comboStep >= 1 && this.comboStep < MAX_COMBO_STEP,
+      companion: this.companions.snapshot,
+    };
   }
 
   get skillCooldownMax(): number {
@@ -175,6 +215,7 @@ export class Player {
     const outlines = this.rig.outlines[0]?.visible ?? true;
     const demon = this.demon;
     this.rig.root.remove(this.defenseVisual);
+    this.vfx.clearProjectiles();
     this.rig.dispose();
     this.definition = definition;
     this.custom = custom;
@@ -185,15 +226,20 @@ export class Player {
     this.rig.setDemon(demon);
     this.rig.root.add(this.defenseVisual);
     this.scene.add(this.rig.root);
+    this.companions.configure(definition.companion, outlines, oldPosition, oldRotation);
+    this.assistTarget = null;
+    this.assistTargetTimer = 0;
     this.defenseMaterial.color.set(definition.colors.glow).multiplyScalar(1.5);
     this.maxHealth = definition.stats.maxHealth + this.modifiers.bonusHealth;
     this.health = Math.max(1, this.maxHealth * healthRatio);
     this.action = 'idle';
+    this.heavyBranch = 0;
     this.skillCooldown = Math.max(this.skillCooldown, 1.5);
   }
 
   setOutlines(enabled: boolean): void {
     this.rig.setOutlines(enabled);
+    this.companions.setOutlines(enabled);
   }
 
   queueAction(action: ActionName): void {
@@ -206,6 +252,7 @@ export class Player {
     this.verticalVelocity = 0;
     this.grounded = true;
     this.action = 'idle';
+    this.heavyBranch = 0;
     this.invulnerable = 0.8;
     this.vfx.clearProjectiles();
     this.vfx.clearTrail('player');
@@ -250,8 +297,10 @@ export class Player {
     this.comboStep = step;
     this.action = 'light';
     this.actionTime = 0;
+    this.actionSequence += 1;
+    this.heavyBranch = 0;
     this.actionDuration = LIGHT_DURATIONS[step] / (this.demon ? 1.3 : 1);
-    this.hitTime = this.actionDuration * (step === 3 ? 0.46 : 0.38);
+    this.hitTime = this.actionDuration * (step >= 3 ? 0.46 : 0.38);
     this.hitDone = false;
     this.comboQueued = false;
     this.comboWindow = 0;
@@ -260,19 +309,24 @@ export class Player {
   }
 
   private startHeavy(): void {
+    const chainStep = this.action === 'light' ? this.comboStep : this.action === 'idle' && this.comboWindow > 0 ? this.comboStep : -1;
+    this.heavyBranch = chainStep >= 1 && chainStep < MAX_COMBO_STEP ? chainStep : 0;
     this.action = 'heavy';
     this.actionTime = 0;
-    this.actionDuration = this.demon ? 0.5 : 0.64;
-    this.hitTime = this.actionDuration * 0.44;
+    this.actionSequence += 1;
+    this.actionDuration = (this.heavyBranch ? 0.56 : 0.64) / (this.demon ? 1.28 : 1);
+    this.hitTime = this.actionDuration * (this.heavyBranch ? 0.4 : 0.44);
     this.hitDone = false;
     this.comboWindow = 0;
-    this.faceSoftTarget(5.8, -0.3);
-    this.audio.play('heavy');
+    this.faceSoftTarget(this.heavyBranch ? 6.8 : 5.8, -0.3);
+    this.audio.play(this.heavyBranch ? 'skill' : 'heavy', this.heavyBranch ? 1.15 : 1);
   }
 
   private startSkill(): void {
     this.action = 'skill';
     this.actionTime = 0;
+    this.actionSequence += 1;
+    this.heavyBranch = 0;
     this.actionDuration = 0.72;
     this.hitTime = 0.27;
     this.hitDone = false;
@@ -289,6 +343,8 @@ export class Player {
     const kind = this.definition.defense.kind;
     this.action = 'defense';
     this.actionTime = 0;
+    this.actionSequence += 1;
+    this.heavyBranch = 0;
     this.actionDuration = kind === 'teleport' || kind === 'glitch' ? 0.36 : kind === 'shield' ? 1.15 : kind === 'barrier' ? 0.9 : 0.68;
     this.hitDone = true;
     this.parryWindow = kind === 'barrier' ? 0.55 : kind === 'shield' ? 0.28 : 0.34;
@@ -324,6 +380,8 @@ export class Player {
     this.rig.setDemon(true);
     this.action = 'ultimate';
     this.actionTime = 0;
+    this.actionSequence += 1;
+    this.heavyBranch = 0;
     this.actionDuration = 1;
     this.hitTime = 0.32;
     this.hitDone = false;
@@ -359,6 +417,8 @@ export class Player {
     this.invulnerable = Math.max(0, this.invulnerable - dt);
     this.parryWindow = Math.max(0, this.parryWindow - dt);
     this.comboWindow = Math.max(0, this.comboWindow - dt);
+    this.assistTargetTimer = Math.max(0, this.assistTargetTimer - dt);
+    if (this.assistTargetTimer <= 0) this.assistTarget = null;
     this.hitStatic = Math.max(0, this.hitStatic - dt * 1.4);
     this.damageFlash = Math.max(0, this.damageFlash - dt * 2.2);
     this.charlieBuff = Math.max(0, this.charlieBuff - dt);
@@ -396,6 +456,7 @@ export class Player {
 
     if (this.dead) {
       this.rig.animate(time, dt, { move: 0, grounded: true, action: 'dead', progress: 1, comboStep: 0, demon: this.demon, traversal: false, squash: 0 });
+      this.updateCompanions(dt, time, false);
       return;
     }
 
@@ -415,7 +476,7 @@ export class Player {
         this.startHeavy();
       } else if (this.action === 'idle' && this.buffers.has('light')) {
         this.consume('light');
-        this.startLight(this.comboWindow > 0 ? Math.min(3, this.comboStep + 1) : 0);
+        this.startLight(this.comboWindow > 0 ? Math.min(MAX_COMBO_STEP, this.comboStep + 1) : 0);
       }
     }
     if (this.action === 'light' && this.buffers.has('light') && this.actionTime >= this.hitTime * 0.8) {
@@ -447,6 +508,7 @@ export class Player {
       demon: this.demon,
       traversal: this.traversal,
       squash: this.squash,
+      verticalVelocity: this.verticalVelocity,
     });
 
     const trailPosition = new Vector3();
@@ -454,7 +516,25 @@ export class Player {
     else this.rig.getTrailOrigin(trailPosition);
     const trailActive = this.traversal || (['light', 'heavy'].includes(this.action) && this.actionTime > this.hitTime * 0.45 && this.actionTime < this.hitTime + 0.16);
     this.vfx.trail('player', trailPosition, this.definition.colors.glow, trailActive, this.demon ? 0.65 : 0.36);
+    this.updateCompanions(dt, time, false);
+  }
 
+  private updateCompanions(dt: number, time: number, preview: boolean): void {
+    this.companions.update(dt, time, {
+      playerPosition: this.position,
+      playerForward: this.forward,
+      playerYaw: this.rig.root.rotation.y,
+      action: this.currentAction,
+      actionSequence: this.actionSequence,
+      focusTarget: this.assistTarget,
+      demon: this.demon,
+      dead: this.dead,
+      preview,
+    });
+  }
+
+  get companionDebug() {
+    return this.companions.debugUnits;
   }
 
   private updateMovement(dt: number, input: InputManager, cameraYaw: number): void {
@@ -482,7 +562,7 @@ export class Player {
       }
     }
 
-    if (this.action === 'light' && this.actionTime < this.hitTime) this.position.addScaledVector(this.forward, dt * (this.comboStep === 3 ? 4.5 : 2.6));
+    if (this.action === 'light' && this.actionTime < this.hitTime) this.position.addScaledVector(this.forward, dt * (this.comboStep >= 3 ? 4.8 : 2.6));
     if (this.action === 'heavy' && this.actionTime > this.hitTime * 0.55 && this.actionTime < this.hitTime + 0.08) this.position.addScaledVector(this.forward, dt * 7);
     if (this.defenseDash > 0 && this.action === 'defense') {
       const dashSpeed = this.definition.defense.kind === 'glitch' ? 40 : this.definition.id === 'rosie' ? 14 : 32;
@@ -498,12 +578,12 @@ export class Player {
 
     if (this.grounded) this.coyote = 0.12;
     else this.coyote = Math.max(0, this.coyote - dt);
-    const extraJump = (this.definition.id === 'lucifer' || this.custom?.wings === 'feathered') ? 1 : 0;
+    const extraJump = (['lucifer', 'carmilla'].includes(this.definition.id) || this.custom?.wings === 'feathered') ? 1 : 0;
     if (this.grounded) this.airJumps = extraJump;
     if (this.buffers.has('jump') && this.action !== 'hurt' && this.action !== 'skill' && this.action !== 'ultimate') {
       if (this.coyote > 0) {
         this.consume('jump');
-        this.verticalVelocity = this.definition.id === 'charlie' ? 9.4 : 8.8;
+        this.verticalVelocity = this.definition.id === 'charlie' ? 9.4 : this.definition.id === 'carmilla' ? 9.8 : 8.8;
         this.grounded = false;
         this.coyote = 0;
         this.squash = 0.15;
@@ -516,7 +596,7 @@ export class Player {
       }
     }
 
-    const canGlide = ['lucifer', 'rosie', 'husk', 'angel'].includes(this.definition.id) || (this.custom?.wings ?? 'none') !== 'none';
+    const canGlide = ['lucifer', 'rosie', 'husk', 'angel', 'zestial'].includes(this.definition.id) || (this.custom?.wings ?? 'none') !== 'none';
     if (!this.grounded) {
       const gliding = canGlide && (input.sprinting || input.isDown('Space')) && this.verticalVelocity < 0;
       this.verticalVelocity -= (gliding ? 4.2 : 24) * dt;
@@ -544,37 +624,45 @@ export class Player {
       else if (this.action === 'ultimate') this.executeUltimateBlast();
     }
     if (this.actionTime >= this.actionDuration) {
-      if (this.action === 'light' && (this.comboQueued || this.buffers.has('light')) && this.comboStep < 3) {
+      if (this.action === 'light' && (this.comboQueued || this.buffers.has('light')) && this.comboStep < MAX_COMBO_STEP) {
         this.consume('light');
         this.startLight(this.comboStep + 1);
       } else {
-        if (this.action === 'light' && this.comboStep < 3) this.comboWindow = 0.55;
-        if (this.action === 'light' && this.comboStep === 3) this.comboWindow = 0;
+        if (this.action === 'light' && this.comboStep < MAX_COMBO_STEP) this.comboWindow = this.comboStep === 3 ? 0.72 : 0.55;
+        if (this.action === 'light' && this.comboStep === MAX_COMBO_STEP) this.comboWindow = 0;
+        if (this.action === 'heavy' && this.heavyBranch > 0) {
+          this.comboStep = this.heavyBranch;
+          this.comboWindow = 0.7;
+        }
         this.action = 'idle';
         this.actionTime = 0;
         this.comboQueued = false;
+        this.heavyBranch = 0;
       }
     }
   }
 
   private executeLight(): void {
-    const finisher = this.comboStep === 3;
-    const range = finisher || this.demon ? 3.8 : 3.15;
+    const fourthHit = this.comboStep === 3;
+    const showstopper = this.comboStep === MAX_COMBO_STEP;
+    const range = showstopper ? 4.5 : fourthHit || this.demon ? 3.8 : 3.15;
     const forward = this.forward;
-    this.vfx.slash(this.position, this.rig.root.rotation.y, this.definition.colors.glow, finisher, this.comboStep);
-    const targets = this.npcs.query(this.position, range, forward, finisher ? -0.35 : 0.05);
+    this.vfx.slash(this.position, this.rig.root.rotation.y, this.definition.colors.glow, fourthHit || showstopper, this.comboStep);
+    if (showstopper) this.vfx.ring(this.position.clone().addScaledVector(forward, 0.8), this.definition.colors.glow, 4.8, 0.42);
+    const targets = this.npcs.query(this.position, range, forward, showstopper ? -0.65 : fourthHit ? -0.35 : 0.05);
     for (const target of targets) {
       this.hitEnemy(target, this.definition.comboDamage[this.comboStep], {
-        knockback: finisher ? 8.5 : 2.8,
-        stun: finisher ? 0.38 : 0.14,
+        knockback: showstopper ? 10.5 : fourthHit ? 6.5 : 2.8,
+        launch: showstopper ? 4.5 : fourthHit ? 2.2 : undefined,
+        stun: showstopper ? 0.7 : fourthHit ? 0.38 : 0.14,
         color: this.definition.colors.glow,
         attackKind: `light${this.comboStep}`,
       });
       if (this.definition.id === 'vox') {
-        this.vfx.lightning(this.position.clone().add(new Vector3(0, 1.35, 0)), target.root.position.clone().add(new Vector3(0, 1.2, 0)), this.definition.colors.glow);
+        this.vfx.lightning(this.position.clone().add(new Vector3(0, 1.65, 0)), target.root.position.clone().add(new Vector3(0, 1.2, 0)), this.definition.colors.glow);
       }
     }
-    if (finisher && targets.length) {
+    if (fourthHit && targets.length) {
       this.callbacks.onShake(0.38);
       if (this.definition.id === 'angel') this.fireFan(this.demon ? 5 : 1, this.demon ? 0.12 : 0, this.demon ? 10 : 15, 'orb');
       if (this.definition.id === 'charlie') this.heal(7 + targets.length * 2, true);
@@ -588,7 +676,11 @@ export class Player {
       if (this.demon && ['alastor', 'vox', 'valentino', 'velvette', 'vaggie'].includes(this.definition.id)) {
         for (const enemy of targets) this.demonFollowUp(enemy);
       }
-      if (Math.random() < 0.25 && this.barkCooldown <= 0) {
+    }
+    if (showstopper) {
+      this.callbacks.onShake(0.72);
+      if (targets.length) this.executeShowstopper(targets);
+      if (Math.random() < 0.4 && this.barkCooldown <= 0) {
         this.callbacks.onBark();
         this.barkCooldown = 4;
       }
@@ -596,23 +688,88 @@ export class Player {
     this.callbacks.onTowerAttack(this.modifiedDamage(this.definition.comboDamage[this.comboStep]), range, forward);
   }
 
+  private executeShowstopper(targets: NPC[]): void {
+    const id = this.definition.id;
+    const color = this.definition.colors.glow;
+    const point = targets[0].root.position.clone();
+    const forward = this.forward;
+    if (id === 'charlie') {
+      this.heal(10 + targets.length * 2, true);
+      this.fireHomingSwarm(this.demon ? 5 : 3, 10, color);
+    } else if (id === 'alastor') {
+      this.vfx.tendrils(point, color, 7, 3.8);
+      for (const enemy of this.npcs.query(point, 3.8)) if (!targets.includes(enemy)) this.hitEnemy(enemy, 14, { stun: 0.6, color, attackKind: 'minionPortal' });
+    } else if (id === 'lucifer') {
+      for (const enemy of targets) {
+        const at = enemy.root.position.clone().add(new Vector3(0, 1.2, 0));
+        this.vfx.beam(at.clone().add(new Vector3(0, 11, 0)), at, color, 0.26, 0.35);
+      }
+    } else if (id === 'vox') {
+      for (const enemy of targets) this.vfx.lightning(point.clone().add(new Vector3(0, 6, 0)), enemy.root.position.clone().add(new Vector3(0, 1.4, 0)), color);
+    } else if (id === 'rosie') {
+      this.fireHomingSwarm(this.demon ? 5 : 3, 11, color);
+    } else if (id === 'valentino') {
+      this.vfx.explosion(point, color, 4.2);
+      for (const enemy of this.npcs.query(point, 4.2)) if (!targets.includes(enemy)) this.hitEnemy(enemy, 12, { poison: 5, color, attackKind: 'studioPoison' });
+    } else if (id === 'velvette') {
+      for (const enemy of this.npcs.query(this.position, 6)) { enemy.marked = Math.max(enemy.marked, 6); enemy.setReaction('marked', 4); }
+    } else if (id === 'vaggie') {
+      this.vfx.spawnProjectile({ position: this.position.clone().add(new Vector3(0, 1.7, 0)), velocity: forward.clone().multiplyScalar(32), color, damage: 18, radius: 0.7, pierce: true, life: 1.1, shape: 'spear' });
+    } else if (id === 'angel') {
+      this.fireFan(this.demon ? 11 : 7, 0.1, 9, 'orb');
+    } else if (id === 'husk') {
+      this.fireFan(this.demon ? 7 : 5, 0.13, 10, 'card');
+    } else if (id === 'pentious') {
+      this.vfx.explosion(point, color, 4.5);
+      this.fireFan(3, 0.2, 12, 'orb');
+    } else if (id === 'carmilla') {
+      this.defenseCooldown = Math.max(0, this.defenseCooldown - 1.2);
+      for (let i = 0; i < 3; i += 1) this.vfx.slash(point, this.rig.root.rotation.y + i * 1.1, i === 1 ? '#ff4e68' : '#fff2e9', true, i);
+      for (const enemy of this.npcs.query(point, 4.8)) if (!targets.includes(enemy)) this.hitEnemy(enemy, 16, { launch: 5, color, attackKind: 'angelsteel' });
+    } else if (id === 'zestial') {
+      this.vfx.tendrils(point, color, 8, 4.5);
+      for (const enemy of this.npcs.query(point, 4.8)) {
+        if (!targets.includes(enemy)) this.hitEnemy(enemy, 18, { slow: 3.5, stun: 0.5, color, attackKind: 'elderSigil' });
+        if (!enemy.dead) { enemy.state = 'flee'; enemy.stateTimer = 1.8; }
+      }
+    } else {
+      this.vfx.explosion(point, color, 4.5);
+      this.fireHomingSwarm(3, 10, color);
+    }
+  }
+
   private executeHeavy(): void {
     const forward = this.forward;
-    this.vfx.slash(this.position, this.rig.root.rotation.y, this.definition.colors.glow, true, 1);
-    this.vfx.ring(this.position.clone().addScaledVector(forward, 1.4), this.definition.colors.glow, 3.4, 0.38);
-    const targets = this.npcs.query(this.position.clone().addScaledVector(forward, 0.8), 3.5, forward, -0.15);
+    const branched = this.heavyBranch > 0;
+    const id = this.definition.id;
+    const color = this.definition.colors.glow;
+    this.vfx.slash(this.position, this.rig.root.rotation.y, color, true, branched ? this.heavyBranch + 1 : 1);
+    this.vfx.ring(this.position.clone().addScaledVector(forward, 1.4), color, branched ? 4.4 : 3.4, 0.38);
+    if (branched) this.vfx.slash(this.position, this.rig.root.rotation.y + Math.PI * 0.65, id === 'carmilla' ? '#ff536d' : color, true, 2);
+    const origin = this.position.clone().addScaledVector(forward, 0.8);
+    const targets = branched && (id === 'carmilla' || id === 'zestial')
+      ? this.npcs.query(this.position, 4.5)
+      : this.npcs.query(origin, branched ? 4.1 : 3.5, forward, branched ? -0.4 : -0.15);
+    const baseDamage = this.definition.heavyDamage * (branched ? 1.08 + this.heavyBranch * 0.08 : 1);
     for (const target of targets) {
-      this.hitEnemy(target, this.definition.heavyDamage, {
-        knockback: 5.5,
-        launch: this.demon ? 10.5 : 8.4,
-        stun: 0.75,
-        color: this.definition.colors.glow,
-        attackKind: 'heavy',
+      this.hitEnemy(target, baseDamage, {
+        knockback: branched ? 6.8 : 5.5,
+        launch: branched ? 4.8 : this.demon ? 10.5 : 8.4,
+        stun: branched && (id === 'vox' || id === 'zestial') ? 1.1 : 0.75,
+        poison: branched && id === 'valentino' ? 4 : undefined,
+        slow: branched && id === 'zestial' ? 3.5 : undefined,
+        color,
+        attackKind: branched ? `branch${this.heavyBranch}` : 'heavy',
       });
+      if (branched && id === 'alastor') target.velocity.add(this.position.clone().sub(target.root.position).setY(0).normalize().multiplyScalar(6));
+      if (branched && id === 'velvette') { target.marked = Math.max(target.marked, 5); target.setReaction('marked', 3); }
+      if (branched && id === 'zestial' && !target.dead) { target.state = 'flee'; target.stateTimer = 1.6; }
       if (this.demon) this.demonFollowUp(target);
     }
-    if (targets.length) this.callbacks.onShake(0.65);
-    this.callbacks.onTowerAttack(this.modifiedDamage(this.definition.heavyDamage * 1.2), 4.1, forward);
+    if (branched && id === 'pentious') this.fireFan(3, 0.24, 11, 'orb');
+    if (branched && id === 'husk') this.fireFan(3, 0.18, 9, 'card');
+    if (targets.length) this.callbacks.onShake(branched ? 0.78 : 0.65);
+    this.callbacks.onTowerAttack(this.modifiedDamage(baseDamage * 1.2), branched ? 4.8 : 4.1, forward);
   }
 
   private executeSkill(): void {
@@ -710,6 +867,26 @@ export class Player {
     } else if (skill.kind === 'spear') {
       this.vfx.spawnProjectile({ position: origin, velocity: forward.clone().multiplyScalar(31), color, damage, radius: 0.85, pierce: true, life: 1.4, shape: 'spear', status: { launch: 5 } });
       this.vfx.beam(origin, origin.clone().addScaledVector(forward, 3), color, 0.08, 0.22);
+    } else if (skill.kind === 'bladeDance') {
+      for (let i = 0; i < 3; i += 1) {
+        const center = this.position.clone().addScaledVector(forward, i * 1.25);
+        this.vfx.ring(center, i === 1 ? '#ff4f68' : color, 4.6 + i * 0.6, 0.42);
+        this.vfx.slash(center, this.rig.root.rotation.y + i * 2.1, i === 1 ? '#ff4f68' : color, true, i);
+      }
+      for (const enemy of this.npcs.query(this.position.clone().addScaledVector(forward, 1.4), 6.2 * radius)) {
+        this.hitEnemy(enemy, damage, { launch: 5.5, knockback: 6, stun: 0.65, color, attackKind: 'angelsteelDance' });
+      }
+      this.defenseDash = 0;
+    } else if (skill.kind === 'ancientMagic') {
+      this.vfx.tendrils(targetPoint, color, this.demon ? 12 : 8, 6 * radius);
+      for (const angle of [0, Math.PI / 2, Math.PI / 4]) {
+        const axis = new Vector3(Math.cos(angle), 0, Math.sin(angle)).multiplyScalar(6.5 * radius);
+        this.vfx.beam(targetPoint.clone().sub(axis).add(new Vector3(0, 1.4, 0)), targetPoint.clone().add(axis).add(new Vector3(0, 1.4, 0)), color, 0.22, 0.45);
+      }
+      for (const enemy of this.npcs.query(targetPoint, 6.4 * radius)) {
+        this.hitEnemy(enemy, damage, { slow: 4.5, stun: 0.85, knockback: 2, color, attackKind: 'ancientMagic' });
+        if (!enemy.dead) { enemy.state = 'flee'; enemy.stateTimer = 2.4; enemy.setReaction('cower', 2); }
+      }
     } else if (skill.kind === 'webBarrage') {
       this.vfx.spawnProjectile({ position: origin, velocity: forward.clone().multiplyScalar(18), color: '#f7d8ed', damage: 18, radius: 1.15, pierce: true, life: 1.2, shape: 'web', status: { slow: 4, stun: 0.5 } });
       this.fireFan(this.demon ? 11 : 7, 0.11, damage * 0.2, 'orb');
@@ -762,8 +939,9 @@ export class Player {
 
   private executeUltimateBlast(): void {
     const color = this.definition.ultimate.color;
-    const radius = this.definition.id === 'alastor' || this.definition.id === 'vox' ? 11 : 8.5;
-    if (this.definition.id === 'alastor') this.vfx.tendrils(this.position, color, 16, radius);
+    const radius = ['alastor', 'vox', 'zestial'].includes(this.definition.id) ? 11 : this.definition.id === 'carmilla' ? 9.5 : 8.5;
+    if (this.definition.id === 'alastor' || this.definition.id === 'zestial') this.vfx.tendrils(this.position, color, 16, radius);
+    else if (this.definition.id === 'carmilla') { for (let i = 0; i < 6; i += 1) this.vfx.slash(this.position, i * Math.PI / 3, i % 2 ? '#ff536d' : '#fff0e8', true, i); this.vfx.ring(this.position, color, radius, 0.65); }
     else this.vfx.explosion(this.position, color, radius);
     for (const enemy of this.npcs.query(this.position, radius)) {
       this.hitEnemy(enemy, 52 + this.definition.stats.power * 4, {
@@ -804,7 +982,7 @@ export class Player {
   hitEnemy(
     npc: NPC,
     baseDamage: number,
-    options: { knockback?: number; launch?: number; stun?: number; poison?: number; slow?: number; color?: string; attackKind?: string } = {},
+    options: { knockback?: number; launch?: number; stun?: number; poison?: number; slow?: number; color?: string; attackKind?: string; origin?: Vector3 } = {},
   ): number {
     let damage = this.modifiedDamage(baseDamage);
     let critical = false;
@@ -815,7 +993,9 @@ export class Player {
     if (this.definition.id === 'lucifer' && !this.grounded) damage *= 1.25;
     if (this.definition.id === 'vaggie' && (npc.launched || npc.root.position.y > 0.2)) damage *= 1.2;
     if (this.definition.id === 'vox' && npc.stun > 0.1) damage *= 1.2;
-    const dealt = this.npcs.damage(npc, damage, this.position, {
+    if (this.definition.id === 'carmilla' && npc.role === 'exorcist') damage *= 1.55;
+    if (this.definition.id === 'zestial' && (npc.slow > 0 || npc.state === 'flee')) damage *= 1.2;
+    const dealt = this.npcs.damage(npc, damage, options.origin ?? this.position, {
       knockback: options.knockback,
       launch: options.launch,
       stun: options.stun,
@@ -826,6 +1006,8 @@ export class Player {
       hitStopDuration: this.definition.id === 'velvette' && npc.marked > 0 ? (options.launch ? 0.12 : 0.095) : undefined,
     });
     if (dealt <= 0) return 0;
+    this.assistTarget = npc;
+    this.assistTargetTimer = 3.2;
     this.combo += 1;
     this.comboTimer = 3.5;
     const variety = options.attackKind && options.attackKind !== this.lastAttackKind ? 3.5 : 0;
@@ -866,7 +1048,7 @@ export class Player {
         this.styleScore = Math.min(100, this.styleScore + 13);
         this.callbacks.onShake(0.5);
         if (source && !projectile && source.root.position.distanceTo(this.position) < 5.5) {
-          this.hitEnemy(source, this.definition.id === 'rosie' ? 38 : 28, { stun: 1.5, knockback: 7, color: '#fff0ba', attackKind: 'counter' });
+          this.hitEnemy(source, this.definition.id === 'rosie' ? 38 : this.definition.id === 'carmilla' ? 36 : 28, { stun: 1.5, knockback: 7, color: '#fff0ba', attackKind: 'counter' });
         }
         const healing = this.definition.id === 'rosie' ? 22 : this.definition.id === 'charlie' ? 14 : 5;
         this.heal(healing, true);
@@ -912,9 +1094,11 @@ export class Player {
 
   animatePreview(time: number, dt: number): void {
     this.rig.animate(time, dt, { move: 0, grounded: true, action: 'idle', progress: 0, comboStep: 0, demon: this.demon, traversal: false, squash: Math.sin(time * 2) * 0.008 });
+    this.updateCompanions(dt, time, true);
   }
 
   dispose(): void {
+    this.companions.dispose();
     this.rig.dispose();
     this.defenseMaterial.dispose();
   }

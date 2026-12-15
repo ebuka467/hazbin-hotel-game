@@ -896,6 +896,7 @@ export class Game {
       dead: this.player.dead,
       hitStatic: this.player.hitStatic,
       playerPosition: { x: this.player.position.x, y: this.player.position.y, z: this.player.position.z },
+      combat: this.player.combatSnapshot,
     });
   }
 
