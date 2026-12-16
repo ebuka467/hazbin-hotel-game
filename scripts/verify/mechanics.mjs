@@ -116,13 +116,20 @@ try {
     const game = window.__hazbinGame;
     game.startGame('charlie');
     game.closeDialogue(false);
-    const first = [{ speaker: 'Vaggie', characterId: 'vaggie', text: 'First conversation, line one.' }, { speaker: 'Charlie', characterId: 'charlie', text: 'First conversation, line two.' }];
+    const first = [{ speaker: 'Vaggie', characterId: 'vaggie', text: 'First conversation, line one. This longer briefing keeps the typewriter active for an immediate keyboard check.' }, { speaker: 'Charlie', characterId: 'charlie', text: 'First conversation, line two.' }];
     const queued = [{ speaker: 'Vaggie', characterId: 'vaggie', text: 'Second conversation starts here.' }, { speaker: 'Husk', characterId: 'husk', text: 'Must not inherit this index.' }];
     game.showDialogue(first);
     game.showDialogue(queued);
   });
-  const advanceDialogue = async (speaker) => {
-    await page.keyboard.press('Enter');
+  const advanceDialogue = async (speaker, keyboardSkip = false) => {
+    if (keyboardSkip) await page.keyboard.press('Enter');
+    else {
+      // A cinema frame may legitimately outlast a short typewriter line. Check and skip
+      // atomically so an already-revealed line is not accidentally advanced twice.
+      await page.locator('.dialogue-box').evaluate((element) => {
+        if (element.querySelector('.dialogue-footer')?.textContent?.includes('SKIP TYPEWRITER')) element.click();
+      });
+    }
     await page.waitForFunction(() => !document.querySelector('.dialogue-footer')?.textContent?.includes('SKIP TYPEWRITER'), null, { polling: 50, timeout: 15000 });
     await page.keyboard.press('Enter');
     try {
@@ -133,7 +140,7 @@ try {
     }
   };
   await page.waitForFunction(() => document.querySelector('.dialogue-speaker strong')?.textContent === 'Vaggie', null, { polling: 50, timeout: 15000 });
-  await advanceDialogue('Charlie');
+  await advanceDialogue('Charlie', true);
   const dialogueCinema = await page.evaluate(() => {
     const game = window.__hazbinGame;
     game.frame(game.lastFrame + 1000 / 60);

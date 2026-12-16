@@ -251,7 +251,10 @@ export class ExternalCharacterRig extends CharacterRig {
       ambient: style.ambient,
       surface,
       specular: style.specular,
-      roughness: style.roughness ?? (surface === 'metal' ? MathUtils.clamp(standard.roughness ?? 0.42, 0.28, 0.62) : undefined),
+      roughness: style.roughness ?? (surface === 'metal' ? 0.25 : surface === 'fabric' ? MathUtils.clamp(standard.roughness ?? 0.65, 0.55, 0.75) : undefined),
+      metallic: style.metallic ?? (surface === 'metal' ? 0.9 : undefined),
+      clearcoat: style.clearcoat ?? (surface === 'eye' ? 1.0 : undefined),
+      sheen: style.sheen,
       subsurface: style.subsurface,
       gradient: style.gradient,
       map: style.map !== undefined ? style.map : standard.map,
@@ -291,6 +294,8 @@ export class ExternalCharacterRig extends CharacterRig {
       if (node instanceof Mesh && !node.userData.hazbinNoInkHull) meshes.push(node);
     });
     for (const mesh of meshes) {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
       const sources = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
       const converted = sources.map((source) => this.convertMaterial(source, mesh));
       mesh.material = Array.isArray(mesh.material) ? converted : converted[0];

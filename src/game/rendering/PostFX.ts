@@ -84,6 +84,8 @@ const CinematicDOFShader = {
     uFocusRange: { value: 0.5 },
     uStrength: { value: 0 },
     uMaxBlur: { value: 8 },
+    uAOStrength: { value: 0.72 },
+    uInvProjection: { value: null },
     uResolution: { value: new Vector2(1920, 1080) },
   },
   vertexShader: /* glsl */ `
@@ -100,12 +102,48 @@ const CinematicDOFShader = {
     uniform float uFocusRange;
     uniform float uStrength;
     uniform float uMaxBlur;
+    uniform float uAOStrength;
+    uniform mat4 uInvProjection;
     uniform vec2 uResolution;
     varying vec2 vUv;
 
     float viewDistance(vec2 uv) {
       float depth = texture2D(tDepth, uv).x;
       return -perspectiveDepthToViewZ(depth, uNear, uFar);
+    }
+    vec3 viewPosition(vec2 uv) {
+      float depth = texture2D(tDepth, uv).x;
+      vec4 clip = vec4(uv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
+      vec4 view = uInvProjection * clip;
+      return view.xyz / max(view.w, 0.00001);
+    }
+    float depthAwareAO(vec2 uv) {
+      if (uAOStrength <= 0.001 || texture2D(tDepth, uv).x > 0.99998) return 1.0;
+      vec2 texel = 1.0 / uResolution;
+      vec3 p = viewPosition(uv);
+      vec3 pr = viewPosition(uv + vec2(texel.x, 0.0));
+      vec3 pl = viewPosition(uv - vec2(texel.x, 0.0));
+      vec3 pu = viewPosition(uv + vec2(0.0, texel.y));
+      vec3 pd = viewPosition(uv - vec2(0.0, texel.y));
+      vec3 dx = abs(pr.z - p.z) < abs(p.z - pl.z) ? pr - p : p - pl;
+      vec3 dy = abs(pu.z - p.z) < abs(p.z - pd.z) ? pu - p : p - pd;
+      vec3 normal = normalize(cross(dx, dy));
+      if (normal.z < 0.0) normal = -normal;
+      float radiusPixels = clamp(155.0 / max(0.5, -p.z) * (uResolution.x / 960.0), 3.0, 34.0);
+      float occlusion = 0.0;
+      for (int i = 0; i < 12; i++) {
+        float fi = float(i) + 0.5;
+        float angle = fi * 2.399963;
+        float radius = sqrt(fi / 12.0) * radiusPixels;
+        vec2 sampleUv = clamp(uv + vec2(cos(angle), sin(angle)) * texel * radius, vec2(0.002), vec2(0.998));
+        if (texture2D(tDepth, sampleUv).x > 0.99998) continue;
+        vec3 delta = viewPosition(sampleUv) - p;
+        float distanceToSample = length(delta);
+        float horizon = max(0.0, dot(normal, delta / max(distanceToSample, 0.0001)) - 0.12);
+        float range = 1.0 - smoothstep(0.055, 0.48, distanceToSample);
+        occlusion += horizon * range;
+      }
+      return clamp(1.0 - occlusion / 12.0 * 2.25 * uAOStrength, 0.30, 1.0);
     }
     float circleOfConfusion(float distanceToCamera) {
       float delta = distanceToCamera - uFocus;
@@ -115,8 +153,9 @@ const CinematicDOFShader = {
     }
     void main() {
       vec4 center = texture2D(tDiffuse, vUv);
+      float ao = depthAwareAO(vUv);
       float blur = circleOfConfusion(viewDistance(vUv));
-      if (blur < 0.35) { gl_FragColor = center; return; }
+      if (blur < 0.35) { gl_FragColor = vec4(center.rgb * ao, center.a); return; }
       vec3 color = center.rgb;
       float total = 1.0;
       for (int i = 0; i < 12; i++) {
@@ -130,7 +169,7 @@ const CinematicDOFShader = {
         color += texture2D(tDiffuse, sampleUv).rgb * weight;
         total += weight;
       }
-      gl_FragColor = vec4(color / total, center.a);
+      gl_FragColor = vec4(color / total * mix(ao, 1.0, clamp(blur / max(uMaxBlur, 0.001), 0.0, 0.72)), center.a);
     }
   `,
 };
@@ -169,6 +208,8 @@ export class PostFX {
     this.dof.enabled = false;
     this.dof.uniforms.uNear.value = camera.near;
     this.dof.uniforms.uFar.value = camera.far;
+    this.dof.uniforms.uInvProjection.value = camera.projectionMatrixInverse;
+    this.dof.uniforms.uAOStrength.value = cinema ? 0.72 : 0;
     this.composer.addPass(this.dof);
     this.bloom = new UnrealBloomPass(size.clone(), 0.44, 0.38, 1.12);
     this.composer.addPass(this.bloom);
@@ -183,6 +224,7 @@ export class PostFX {
 
   setQuality(cinema: boolean): void {
     this.cinema = cinema;
+    this.dof.uniforms.uAOStrength.value = cinema ? 0.72 : 0;
     if (!cinema) { this.focusStrength = 0; this.focusStrengthTarget = 0; this.dof.enabled = false; }
     const samples = cinema ? 4 : 0;
     for (const target of [this.composer.renderTarget1, this.composer.renderTarget2]) {
@@ -214,7 +256,7 @@ export class PostFX {
     const focusBlend = 1 - Math.exp(-dt * 7);
     this.focusCurrent += (this.focusTarget - this.focusCurrent) * focusBlend;
     this.focusStrength += (this.focusStrengthTarget - this.focusStrength) * (1 - Math.exp(-dt * 5));
-    this.dof.enabled = this.cinema && (this.focusStrength > 0.008 || this.focusStrengthTarget > 0);
+    this.dof.enabled = this.cinema;
     this.dof.uniforms.uFocus.value = this.focusCurrent;
     this.dof.uniforms.uStrength.value = this.focusStrength;
     this.dof.uniforms.uFocusRange.value = 0.38 + this.focusCurrent * 0.055;

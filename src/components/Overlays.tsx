@@ -12,7 +12,7 @@ export function DialogueOverlay({ messages, custom, onClose, onLineChange }: { m
   const character = getCharacter(message.characterId ?? 'charlie', custom);
   const revealed = visibleText.length >= message.text.length;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setVisibleText('');
     let cursor = 0;
     const timer = window.setInterval(() => {
@@ -33,7 +33,7 @@ export function DialogueOverlay({ messages, custom, onClose, onLineChange }: { m
 
   const advanceRef = useRef(advance);
   useLayoutEffect(() => { advanceRef.current = advance; }, [advance]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const listener = (event: KeyboardEvent) => {
       if ((event.code === 'Enter' || event.code === 'Space') && !event.repeat) { event.preventDefault(); advanceRef.current(); }
     };

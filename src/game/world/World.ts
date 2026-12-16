@@ -134,6 +134,8 @@ export class World {
   private readonly ash: Points;
   private readonly roadGroup = new Group();
   private readonly menuSkyline: Group;
+  private contractBoard: Group | null = null;
+  private previewIsolated = false;
   private readonly dressing: DressingHandle[] = [];
   private readonly volumetricMaterials = new Set<ShaderMaterial>();
   private activeDistrict: DistrictId = 'hotel';
@@ -144,13 +146,13 @@ export class World {
   constructor(readonly scene: Scene) {
     scene.background = new Color('#16050f');
     scene.fog = new FogExp2('#270916', 0.0048);
-    scene.add(new AmbientLight('#8c4161', 0.22));
-    const hemisphere = new HemisphereLight('#ef9a9f', '#1b1024', 0.58);
+    scene.add(new AmbientLight('#8c4161', 0.14));
+    const hemisphere = new HemisphereLight('#ef9a9f', '#1b1024', 0.36);
     scene.add(hemisphere);
-    const key = new DirectionalLight('#ffd1b1', 1.15);
+    const key = new DirectionalLight('#ffd1b1', 0.62);
     key.position.set(-80, 140, 60);
     scene.add(key);
-    const rim = new DirectionalLight('#ee335d', 1.45);
+    const rim = new DirectionalLight('#ee335d', 0.68);
     rim.position.set(100, 60, -100);
     scene.add(rim);
 
@@ -337,7 +339,7 @@ export class World {
       new MeshStandardMaterial({ color: '#332330', map: asphalt, roughness: 0.88, metalness: 0.08 }),
     );
     ground.rotation.x = -Math.PI / 2;
-    ground.position.y = -0.08;
+    ground.position.y = -0.006;
     this.scene.add(ground);
     this.scene.add(this.roadGroup);
 
@@ -367,14 +369,14 @@ export class World {
       scaleUVs(roadGeometry, 1.8, length / 18);
       const road = new Mesh(roadGeometry, roadMaterial);
       road.rotation.set(-Math.PI / 2, 0, yaw);
-      road.position.copy(midpoint).setY(-0.025);
+      road.position.copy(midpoint).setY(0);
       this.roadGroup.add(road);
       for (const side of [-1, 1]) {
         const curb = new Mesh(new BoxGeometry(0.45, 0.2, curbLength), curbMaterial);
         curb.position.copy(curbMidpoint);
         curb.position.x += Math.cos(yaw) * side * 9.7;
         curb.position.z -= Math.sin(yaw) * side * 9.7;
-        curb.position.y = 0.02;
+        curb.position.y = -0.055;
         curb.rotation.y = yaw;
         this.roadGroup.add(curb);
         const edge = new Mesh(new BoxGeometry(0.075, 0.012, curbLength), edgeLineMaterial);
@@ -385,7 +387,7 @@ export class World {
         edge.rotation.y = yaw;
         this.roadGroup.add(edge);
       }
-      for (let distance = 8; distance < length - 8; distance += 12) {
+      for (let distance = startTrim + 6; distance < length - endTrim - 4; distance += 12) {
         const matrix = new Matrix4();
         const position = start.clone().addScaledVector(forward, distance).setY(0.005);
         matrix.compose(position, new Object3D().quaternion.setFromAxisAngle(new Vector3(0, 1, 0), yaw), new Vector3(1, 1, 1));
@@ -532,15 +534,15 @@ export class World {
     this.chunks.push({ district, group, detailGroup: details, center: new Vector3(), visible: true });
 
     const plaza = new Mesh(new CylinderGeometry(35, 35, 0.16, 48), new MeshStandardMaterial({ color: '#402332', roughness: 0.72 }));
-    plaza.position.y = 0;
+    plaza.position.y = -0.08; // Walkable top is Y=0, matching player/physics soles.
     group.add(plaza);
     const carpet = new Mesh(new PlaneGeometry(5.4, 26), new MeshStandardMaterial({ color: '#8d2039', roughness: 0.88 }));
     carpet.rotation.x = -Math.PI / 2;
-    carpet.position.set(0, 0.095, 2);
+    carpet.position.set(0, 0.002, 2);
     group.add(carpet);
     for (const side of [-1, 1]) {
-      const trim = new Mesh(new BoxGeometry(0.09, 0.02, 26), new MeshBasicMaterial({ color: '#d6a95e' }));
-      trim.position.set(side * 2.66, 0.11, 2);
+      const trim = new Mesh(new BoxGeometry(0.09, 0.006, 26), new MeshBasicMaterial({ color: '#d6a95e' }));
+      trim.position.set(side * 2.66, 0.004, 2);
       group.add(trim);
     }
 
@@ -652,7 +654,7 @@ export class World {
     this.chunks.push({ district, group, detailGroup: details, center, visible: false });
     const random = seededRandom(300 + district.level * 971);
     const plaza = new Mesh(new CylinderGeometry(22, 22, 0.14, 40), new MeshStandardMaterial({ color: '#35202d', roughness: 0.78 }));
-    plaza.position.y = 0;
+    plaza.position.y = -0.07; // Height 0.14: top at gameplay ground Y=0.
     group.add(plaza);
 
     const basePalette: Record<DistrictId, string> = {
@@ -906,15 +908,25 @@ export class World {
     board.add(post);
     this.addNeon(board, 'CONTRACTS', '#ffd078', new Vector3(0, 2.1, 0), 0, 2.2, 'NO REFUNDS');
     this.scene.add(board);
+    this.contractBoard = board;
     this.hotelActors.push({ id: 'board', position: board.position, label: 'Browse soul contracts' });
   }
 
-  setMenuMode(menu: boolean): void {
+  setMenuMode(menu: boolean, isolatePreview = false): void {
     this.menuMode = menu;
+    this.previewIsolated = menu && isolatePreview;
+    this.roadGroup.visible = !this.previewIsolated;
+    if (this.contractBoard) this.contractBoard.visible = !this.previewIsolated;
     this.fogDensityTarget = menu ? 0.0058 : this.districtFogDensity(this.activeDistrict);
-    this.menuSkyline.visible = menu;
+    this.menuSkyline.visible = menu && !this.previewIsolated;
     this.moon.position.set(80, menu ? 140 : 88, -350);
     this.moon.lookAt(0, 30, 0);
+    for (const chunk of this.chunks) {
+      const hiddenForPreview = this.previewIsolated && chunk.district.id === 'hotel';
+      chunk.group.visible = !hiddenForPreview && chunk.visible;
+      chunk.detailGroup.visible = !hiddenForPreview && chunk.detailGroup.visible;
+    }
+    if (this.previewIsolated) this.towers.forEach((tower) => { tower.group.visible = false; });
     for (const actor of this.hotelActors) {
       if (actor.rig) actor.rig.root.visible = !menu;
     }
@@ -970,17 +982,17 @@ export class World {
     if (!this.menuMode) this.fogDensityTarget = this.districtFogDensity(closest.id);
     for (const chunk of this.chunks) {
       const distance = chunk.center.distanceTo(playerPosition);
-      const visible = distance < 285 || chunk.district.id === closest.id;
+      const visible = !(this.previewIsolated && chunk.district.id === 'hotel') && (distance < 285 || chunk.district.id === closest.id);
       if (force || visible !== chunk.visible) {
         chunk.group.visible = visible;
         chunk.visible = visible;
       }
-      chunk.detailGroup.visible = distance < 155;
+      chunk.detailGroup.visible = !(this.previewIsolated && chunk.district.id === 'hotel') && distance < 155;
     }
     this.towers.forEach((tower) => {
       const dx = tower.position.x - playerPosition.x;
       const dz = tower.position.z - playerPosition.z;
-      tower.group.visible = dx * dx + dz * dz < 310 * 310;
+      tower.group.visible = !this.previewIsolated && dx * dx + dz * dz < 310 * 310;
     });
     return closest;
   }

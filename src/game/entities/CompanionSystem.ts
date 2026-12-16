@@ -1,7 +1,6 @@
 import {
   BoxGeometry,
   BufferGeometry,
-  CapsuleGeometry,
   CatmullRomCurve3,
   ConeGeometry,
   CylinderGeometry,
@@ -23,6 +22,7 @@ import type { VFXSystem } from '../systems/VFXSystem';
 import type { AudioManager } from '../core/AudioManager';
 import type { NPC, NPCManager } from './NPC';
 import { CharacterRig } from './CharacterFactory';
+import { createCleanCapsuleGeometry } from './CharacterGeometry';
 
 export type CompanionState = 'following' | 'hunting' | 'winding' | 'attacking' | 'recovering' | 'regrouping';
 type AssistStyle = 'auto' | 'combo' | 'showstopper';
@@ -199,10 +199,10 @@ function buildShadow(index: number): CompanionVisual {
     rig.part(new TubeGeometry(horn, 8, 0.032, 5, false), shadow, motion, { ink: 1.2 });
     if (index === 0) rig.segment(motion, new Vector3(side * 0.18, 1.04, 0), new Vector3(side * 0.31, 1.1, 0), 0.018, shadow, false);
     const arm = new Group(); arm.position.set(side * 0.18, 0.5, 0); motion.add(arm); visual.arms.push(arm);
-    rig.part(new CapsuleGeometry(0.025, 0.32, 3, 6), shadow, arm, { position: [0, -0.17, 0], rotation: [0, 0, side * -0.25], outline: false });
+    rig.part(createCleanCapsuleGeometry(0.025, 0.32, 3, 6), shadow, arm, { position: [0, -0.17, 0], rotation: [0, 0, side * -0.25], outline: false });
     for (let finger = -1; finger <= 1; finger += 1) rig.part(new ConeGeometry(0.012, 0.1, 4), grin, arm, { position: [finger * 0.028, -0.38, 0.02], rotation: [0, 0, Math.PI], outline: false });
     const leg = new Group(); leg.position.set(side * 0.09, 0.17, 0); motion.add(leg); visual.legs.push(leg);
-    rig.part(new CapsuleGeometry(0.032, 0.2, 3, 6), shadow, leg, { position: [0, -0.11, 0], outline: false });
+    rig.part(createCleanCapsuleGeometry(0.032, 0.2, 3, 6), shadow, leg, { position: [0, -0.11, 0], outline: false });
     rig.part(new SphereGeometry(0.055, 7, 5), shadow, leg, { position: [0, -0.23, 0.055], scale: [0.75, 0.45, 1.35], outline: false });
   }
   rig.part(grinGeometry(0.25, 0.6, 0.292), grin, motion, { outline: false });
@@ -231,9 +231,9 @@ function buildEgg(index: number): CompanionVisual {
   for (const side of [-1, 1]) {
     rig.part(new SphereGeometry(0.045, 8, 6), eye, motion, { position: [side * 0.095, 0.06, 0.28], scale: [0.85, 1.35, 0.28], outline: false });
     const arm = new Group(); arm.position.set(side * 0.27, -0.02, 0); motion.add(arm); visual.arms.push(arm);
-    rig.part(new CapsuleGeometry(0.027, 0.25, 3, 6), dark, arm, { position: [0, -0.12, 0], rotation: [0, 0, side * -0.3], outline: false });
+    rig.part(createCleanCapsuleGeometry(0.027, 0.25, 3, 6), dark, arm, { position: [0, -0.12, 0], rotation: [0, 0, side * -0.3], outline: false });
     const leg = new Group(); leg.position.set(side * 0.12, -0.32, 0); motion.add(leg); visual.legs.push(leg);
-    rig.part(new CapsuleGeometry(0.03, 0.17, 3, 6), dark, leg, { position: [0, -0.09, 0], outline: false });
+    rig.part(createCleanCapsuleGeometry(0.03, 0.17, 3, 6), dark, leg, { position: [0, -0.09, 0], outline: false });
     rig.part(new SphereGeometry(0.065, 7, 5), dark, leg, { position: [0, -0.19, 0.055], scale: [0.85, 0.45, 1.3], outline: false });
   }
   rig.part(grinGeometry(0.15, -0.055, 0.3), dark, motion, { outline: false });

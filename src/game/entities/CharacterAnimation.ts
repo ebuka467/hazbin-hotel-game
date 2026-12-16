@@ -16,6 +16,7 @@ type PosePatch = Partial<Omit<Pose, 'joints'>> & { joints?: Partial<Record<Joint
 type Frame = [number, PosePatch];
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
+const clamp = (value: number, min: number, max: number): number => Math.max(min, Math.min(max, value));
 const smooth = (value: number): number => { const t = clamp01(value); return t * t * (3 - 2 * t); };
 const easeOut = (value: number): number => 1 - Math.pow(1 - clamp01(value), 3);
 const mix = (a: number, b: number, t: number): number => a + (b - a) * t;
@@ -25,9 +26,9 @@ function neutralPose(): Pose {
   return {
     joints: {
       hips: [0, 0, 0], torso: [0, 0, 0], head: [0, 0, 0],
-      leftArm: [-0.04, 0, 0.09], rightArm: [-0.04, 0, -0.09],
-      leftElbow: [-0.16, 0, 0], rightElbow: [-0.2, 0, 0],
-      leftLeg: [0, 0, 0.025], rightLeg: [0, 0, -0.025],
+      leftArm: [-0.06, 0, -0.11], rightArm: [-0.05, 0, 0.10],
+      leftElbow: [-0.24, 0, 0], rightElbow: [-0.27, 0, 0],
+      leftLeg: [0, 0, -0.025], rightLeg: [0, 0, 0.025],
       leftKnee: [0.025, 0, 0], rightKnee: [0.025, 0, 0],
       weapon: [-0.2, 0, -0.12],
     },
@@ -459,17 +460,30 @@ function locomotionPose(rig: CharacterRig, state: RigAnimationState, time: numbe
   pose.joints.leftElbow[0] -= 0.08 + idle * 0.025;
   pose.joints.rightElbow[0] -= 0.05 - idle * 0.02;
   if (rig.characterId === 'carmilla') {
-    pose.joints.leftArm = [-0.12, 0, 0.28];
-    pose.joints.rightArm = [-0.18, 0, -0.32];
-    pose.joints.leftElbow = [-0.45, 0, 0.1];
-    pose.joints.rightElbow = [-0.5, 0, -0.1];
-    pose.joints.leftLeg[2] = 0.06; pose.joints.rightLeg[2] = -0.06;
+    pose.joints.leftArm = [-0.12, 0, -0.22];
+    pose.joints.rightArm = [-0.18, 0, 0.24];
+    pose.joints.leftElbow = [-0.45, 0, -0.08];
+    pose.joints.rightElbow = [-0.5, 0, 0.08];
+    pose.joints.leftLeg[2] = -0.055; pose.joints.rightLeg[2] = 0.055;
   } else if (rig.characterId === 'zestial') {
-    pose.joints.leftArm = [-0.08, 0, 0.18]; pose.joints.rightArm = [-0.12, 0, -0.2];
+    pose.joints.leftArm = [-0.08, 0, -0.15]; pose.joints.rightArm = [-0.12, 0, 0.16];
     pose.extraLift = -0.28;
   } else if (rig.characterId === 'alastor') {
-    pose.joints.leftArm = [-0.2, 0, 0.18];
-    pose.joints.leftElbow = [-0.55, 0, 0];
+    pose.joints.leftArm = [-0.20, 0, -0.24];
+    pose.joints.leftElbow = [-0.55, 0, -0.08];
+    pose.joints.rightArm = [-0.06, 0, 0.12];
+  } else if (rig.characterId === 'vox') {
+    // One hand rests toward the hip; the cable arm remains relaxed and clear.
+    pose.joints.leftArm = [0.10, 0, -0.26];
+    pose.joints.leftElbow = [-0.65, 0, 0.52];
+    pose.joints.rightArm = [-0.08, 0, 0.19];
+    pose.joints.weapon = [0.85, 0, -0.22];
+    pose.joints.head[2] -= 0.025;
+  } else if (rig.characterId === 'charlie' || rig.characterId === 'lucifer') {
+    pose.joints.leftArm = [-0.10 - idle * 0.012, 0, -0.17];
+    pose.joints.leftElbow = [-0.34 - idle * 0.025, 0, -0.06];
+    pose.joints.rightArm = [-0.07, 0, 0.12];
+    pose.joints.head[2] += 0.018;
   }
   if (moving) {
     const swing = Math.sin(stride) * (0.48 + speed * 0.34) * speed;
@@ -566,6 +580,25 @@ export function animateCharacterRig(rig: CharacterRig, state: RigAnimationState,
   if (frames) sample(frames, phase, locomotion, pose);
 
   const j = pose.joints;
+  if (rig.legStyle === 'gown') {
+    // A fitted mermaid gown permits poised steps, not generic high strides or deep
+    // crouches that drive knees through the narrow shell and the hem below ground.
+    j.leftLeg = [clamp(j.leftLeg[0], -0.12, 0.12), 0, clamp(j.leftLeg[2], -0.03, 0.03)];
+    j.rightLeg = [clamp(j.rightLeg[0], -0.12, 0.12), 0, clamp(j.rightLeg[2], -0.03, 0.03)];
+    j.leftKnee = [clamp(j.leftKnee[0], 0.025, 0.12), 0, 0];
+    j.rightKnee = [clamp(j.rightKnee[0], 0.025, 0.12), 0, 0];
+    pose.crouch = Math.min(pose.crouch, 0.055);
+  } else if (rig.legStyle === 'hover') {
+    // Exorcists fly rather than run: keep a gentle asymmetric trail inside the
+    // A-line shell while arms, torso and wings carry the attack anticipation.
+    const drift = Math.sin(time * 2.2) * 0.018;
+    const trail = clamp01(state.move) * 0.035;
+    j.leftLeg = [0.075 + trail + drift, 0, -0.04];
+    j.rightLeg = [0.135 + trail - drift, 0, 0.04];
+    j.leftKnee = [0.14 - drift, 0, 0];
+    j.rightKnee = [0.21 + drift, 0, 0];
+    pose.crouch = Math.min(pose.crouch, 0.06);
+  }
   rig.hips.position.y = (rig.hips.userData.baseY ?? rig.hips.position.y) + pose.bob - pose.crouch;
   rig.hips.position.z = pose.lunge;
   rig.hips.rotation.set(...j.hips);

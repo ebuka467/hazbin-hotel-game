@@ -2,6 +2,7 @@ import {
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DirectionalLight,
   Group,
   Mesh,
   Object3D,
@@ -15,7 +16,7 @@ import {
   type Scene,
 } from 'three';
 import type { CharacterId, DistrictId } from '../types';
-import { setCharacterStageLighting } from './CelMaterial';
+import { setCharacterKeyDirection, setCharacterStageLighting } from './CelMaterial';
 import { StageMaterial } from './StageMaterial';
 import { createVolumetricMaterial, disposeVolumetricMaterial } from './VolumetricMaterial';
 
@@ -67,6 +68,12 @@ export class StageLighting {
   private readonly group = new Group();
   private readonly previewStage = new Group();
   private readonly spots: TrackedSpot[] = [];
+  private readonly portraitKey = new DirectionalLight('#ffd8b8', 1.15);
+  private readonly portraitRim = new DirectionalLight('#ff496f', 2.25);
+  private readonly portraitFill = new DirectionalLight('#64345f', 0.48);
+  private readonly portraitTarget = new Object3D();
+  private readonly keyVector = new Vector3(-0.56, 0.72, 0.42).normalize();
+  private shadowExtent = -1;
   private readonly ownedGeometries = new Set<{ dispose(): void }>();
   private readonly ownedMaterials = new Set<{ dispose(): void }>();
   private readonly keyColor = new Color(STAGE_PROFILES.hotel.key);
@@ -87,10 +94,34 @@ export class StageLighting {
   constructor(scene: Scene) {
     this.group.name = 'theatrical-stage-rig';
     scene.add(this.group);
+    this.portraitKey.name = 'character-key-45-soft-shadow';
+    this.portraitRim.name = 'character-crimson-rear-rim';
+    this.portraitFill.name = 'character-cool-fill';
+    this.portraitKey.target = this.portraitTarget;
+    this.portraitRim.target = this.portraitTarget;
+    this.portraitFill.target = this.portraitTarget;
+    this.portraitKey.castShadow = true;
+    this.portraitKey.shadow.mapSize.set(1024, 1024);
+    this.portraitKey.shadow.camera.near = 0.5;
+    this.portraitKey.shadow.camera.far = 34;
+    this.portraitKey.shadow.bias = -0.00028;
+    this.portraitKey.shadow.normalBias = 0.018;
+    this.portraitKey.shadow.radius = 3;
+    this.portraitRim.position.set(5, 5, -6);
+    this.portraitFill.position.set(4, 3, 5);
+    this.group.add(this.portraitKey, this.portraitRim, this.portraitFill, this.portraitTarget);
     this.createSpot('#ffd8b8', 92, 0.48, 0.038);
     this.createSpot('#ff496f', 125, 0.54, 0.048);
     this.createSpot('#64345f', 34, 0.68, 0);
     this.createPreviewStage();
+  }
+
+  setQuality(cinema: boolean): void {
+    this.portraitKey.castShadow = cinema;
+    this.portraitKey.shadow.intensity = cinema ? 0.86 : 0;
+    this.portraitKey.intensity = cinema ? 1.15 : 0.78;
+    this.portraitRim.intensity = cinema ? 2.25 : 1.10;
+    this.portraitFill.intensity = cinema ? 0.48 : 0.32;
   }
 
   private createSpot(color: string, intensity: number, angle: number, haze: number): void {
@@ -113,17 +144,17 @@ export class StageLighting {
     this.previewStage.name = 'roster-portrait-stage';
     const floorGeometry = new CylinderGeometry(2.85, 2.95, 0.065, 64);
     const floorMaterial = new StageMaterial({ color: '#100b16', roughness: 0.42, metalness: 0.24 });
-    const floor = new Mesh(floorGeometry, floorMaterial); floor.position.y = -0.012;
+    const floor = new Mesh(floorGeometry, floorMaterial); floor.position.y = -0.0265; floor.receiveShadow = true; // top Y=0.006 above world decals
     this.previewStage.add(floor);
     this.ownedGeometries.add(floorGeometry); this.ownedMaterials.add(floorMaterial);
 
     const trimGeometry = new TorusGeometry(2.72, 0.018, 8, 72);
     const trimMaterial = new StageMaterial({ color: '#b8854e', emissive: '#6e302d', emissiveIntensity: 0.32, roughness: 0.4, metalness: 0.62 });
-    const trim = new Mesh(trimGeometry, trimMaterial); trim.rotation.x = Math.PI / 2; trim.position.y = 0.026;
+    const trim = new Mesh(trimGeometry, trimMaterial); trim.rotation.x = Math.PI / 2; trim.position.y = 0.010;
     this.previewStage.add(trim);
     this.ownedGeometries.add(trimGeometry); this.ownedMaterials.add(trimMaterial);
 
-    const backdropGeometry = new PlaneGeometry(13, 9);
+    const backdropGeometry = new PlaneGeometry(18, 16);
     const backdropMaterial = new ShaderMaterial({
       uniforms: { uTime: { value: 0 } },
       vertexShader: /* glsl */ `varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
@@ -143,7 +174,7 @@ export class StageLighting {
     });
     backdropMaterial.toneMapped = false;
     const backdrop = new Mesh(backdropGeometry, backdropMaterial);
-    backdrop.position.set(0, 3.6, -4.2);
+    backdrop.position.set(0, 7.0, -4.2);
     this.previewStage.add(backdrop);
     this.ownedGeometries.add(backdropGeometry); this.ownedMaterials.add(backdropMaterial);
 
@@ -184,6 +215,23 @@ export class StageLighting {
     this.forward.copy(focus).sub(camera.position).setY(0);
     if (this.forward.lengthSq() < 0.001) this.forward.set(0, 0, -1); else this.forward.normalize();
     this.right.crossVectors(this.forward, this.up).normalize();
+    this.portraitTarget.position.copy(this.center);
+    // `forward` points from the camera into the scene: key/fill belong on the
+    // camera side (-forward), while the crimson rim belongs behind the subject.
+    this.portraitKey.position.copy(this.center).addScaledVector(this.forward, -5.8).addScaledVector(this.right, -5.8).addScaledVector(this.up, 8.2);
+    this.portraitRim.position.copy(this.center).addScaledVector(this.forward, 5.2).addScaledVector(this.right, 4.4).addScaledVector(this.up, 4.8);
+    this.portraitFill.position.copy(this.center).addScaledVector(this.forward, -4.6).addScaledVector(this.right, 5.4).addScaledVector(this.up, 2.6);
+    this.portraitKey.color.copy(this.keyColor); this.portraitRim.color.copy(this.rimColor); this.portraitFill.color.copy(this.fillColor);
+    this.keyVector.copy(this.portraitKey.position).sub(this.center).normalize();
+    setCharacterKeyDirection(this.keyVector);
+    const extent = Math.max(2.4, height * 0.95 + 0.65);
+    if (Math.abs(extent - this.shadowExtent) > 0.05) {
+      this.shadowExtent = extent;
+      const shadowCamera = this.portraitKey.shadow.camera;
+      shadowCamera.left = -extent * 0.88; shadowCamera.right = extent * 0.88;
+      shadowCamera.top = extent; shadowCamera.bottom = -extent;
+      shadowCamera.updateProjectionMatrix();
+    }
     this.spots.forEach((spot, index) => {
       const place = SPOT_PLACEMENTS[index];
       this.lightPosition.copy(this.center).addScaledVector(this.forward, place.front).addScaledVector(this.right, place.side).addScaledVector(this.up, place.y);
@@ -191,7 +239,7 @@ export class StageLighting {
       spot.light.color.copy(index === 0 ? this.keyColor : index === 1 ? this.rimColor : this.fillColor);
       spot.light.visible = cinemaQuality ? (index < 2 || options.cinematic || mode === 'preview') : (mode !== 'play' && index < 2);
       if (index === 2) return;
-      spot.beam.visible = cinemaQuality && mode !== 'title';
+      spot.beam.visible = cinemaQuality && mode === 'play';
       spot.beamMaterial.uniforms.uColor.value.copy(spot.light.color);
       this.beamDirection.copy(this.lightPosition).sub(focus);
       const length = this.beamDirection.length();

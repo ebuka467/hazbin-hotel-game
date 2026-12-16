@@ -2,6 +2,7 @@ import {
   ACESFilmicToneMapping,
   Color,
   FogExp2,
+  Mesh,
   PCFSoftShadowMap,
   PerspectiveCamera,
   Scene,
@@ -152,6 +153,11 @@ export class Game {
     this.cameraRig = new CameraRig(this.camera, this.world);
     this.cameraRig.shakeEnabled = settings.shake;
     this.stageLighting = new StageLighting(this.scene);
+    this.scene.traverse((object) => {
+      if (!(object instanceof Mesh) || Array.isArray(object.material)) return;
+      const material = object.material as typeof object.material & { isMeshStandardMaterial?: boolean; transparent?: boolean };
+      if (material.isMeshStandardMaterial && !material.transparent) object.receiveShadow = true;
+    });
     this.postFX = new PostFX(this.renderer, this.scene, this.camera, settings.quality === 'cinema');
     this.input = new InputManager(this.renderer.domElement, {
       onPause: () => this.handleEscape(),
@@ -190,7 +196,11 @@ export class Game {
     this.postFX.bloom.strength = settings.quality === 'cinema' ? 0.44 : 0.28;
     this.postFX.bloom.threshold = settings.quality === 'cinema' ? 1.12 : 1.2;
     this.postFX.bloom.radius = settings.quality === 'cinema' ? 0.38 : 0.3;
-    this.postFX.setQuality(settings.quality === 'cinema');
+    const cinema = settings.quality === 'cinema';
+    this.postFX.setQuality(cinema);
+    this.renderer.shadowMap.enabled = cinema;
+    this.renderer.shadowMap.needsUpdate = true;
+    this.stageLighting.setQuality(cinema);
     this.player.setOutlines(settings.outlines);
     this.world.hotelActors.forEach((actor) => actor.rig?.setOutlines(settings.outlines));
     this.npcs.setOutlines(settings.outlines);
@@ -246,7 +256,7 @@ export class Game {
     const inGameOverlay = this.view === 'paused' || this.view === 'map';
     this.overlayReturn = inGameOverlay ? 'paused' : 'title';
     this.pausedTransform = inGameOverlay ? { position: this.player.position.clone(), yaw: this.player.rig.root.rotation.y } : null;
-    this.world.setMenuMode(true);
+    this.world.setMenuMode(true, true);
     this.npcs.setGameplayVisible(false);
     this.player.teleport(new Vector3(0, 0, 8), 0);
     this.player.rig.root.scale.setScalar(1.12);
@@ -289,7 +299,7 @@ export class Game {
     this.player.demon = this.previewDemon;
     this.player.rig.setDemon(this.previewDemon);
     this.player.rig.root.scale.setScalar(1.12);
-    this.world.setMenuMode(true);
+    this.world.setMenuMode(true, true);
     this.npcs.setGameplayVisible(false);
     this.cameraRig.setMode('preview', true);
     this.audio.play('ui', 1.05);

@@ -109,7 +109,7 @@ export function addWetReflection(parent: Group, position: Vector3, color: string
   material.toneMapped = false;
   const reflection = new Mesh(new PlaneGeometry(width, length), material);
   reflection.rotation.set(-Math.PI / 2, 0, Math.PI - yaw);
-  reflection.position.copy(position).setY(0.045);
+  reflection.position.copy(position).setY(0.004);
   parent.add(reflection);
 }
 
@@ -188,17 +188,17 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
 
   for (const [inner, outer, color] of [[18.2, 18.32, district.secondary], [21.1, 21.32, district.color]] as const) {
     const inlay = new Mesh(new RingGeometry(inner, outer, 72), new MeshBasicMaterial({ color, transparent: true, opacity: 0.65, side: DoubleSide }));
-    inlay.rotation.x = -Math.PI / 2; inlay.position.y = 0.085; group.add(inlay);
+    inlay.rotation.x = -Math.PI / 2; inlay.position.y = 0.003; group.add(inlay);
   }
 
   const crosswalks: Matrix4[] = [];
   for (let i = -4; i <= 4; i += 1) {
-    crosswalks.push(matrixAt(new Vector3(i * 1.75, 0.025, 25), new Vector3(1, 1, 1)));
-    crosswalks.push(matrixAt(new Vector3(i * 1.75, 0.025, -25), new Vector3(1, 1, 1)));
-    crosswalks.push(matrixAt(new Vector3(25, 0.025, i * 1.75), new Vector3(1, 1, 1), new Euler(0, Math.PI / 2, 0)));
-    crosswalks.push(matrixAt(new Vector3(-25, 0.025, i * 1.75), new Vector3(1, 1, 1), new Euler(0, Math.PI / 2, 0)));
+    crosswalks.push(matrixAt(new Vector3(i * 1.75, 0.004, 25), new Vector3(1, 1, 1)));
+    crosswalks.push(matrixAt(new Vector3(i * 1.75, 0.004, -25), new Vector3(1, 1, 1)));
+    crosswalks.push(matrixAt(new Vector3(25, 0.004, i * 1.75), new Vector3(1, 1, 1), new Euler(0, Math.PI / 2, 0)));
+    crosswalks.push(matrixAt(new Vector3(-25, 0.004, i * 1.75), new Vector3(1, 1, 1), new Euler(0, Math.PI / 2, 0)));
   }
-  addInstances(details, new BoxGeometry(0.92, 0.018, 3.4), paint, crosswalks);
+  addInstances(details, new BoxGeometry(0.92, 0.006, 3.4), paint, crosswalks);
 
   const puddleMaterial = new MeshBasicMaterial({ map: reflectionTexture(), color: district.color, transparent: true, opacity: 0.17, blending: AdditiveBlending, depthWrite: false });
   puddleMaterial.toneMapped = false;
@@ -207,7 +207,7 @@ export function dressDistrict(group: Group, details: Group, district: DistrictDe
     const vertical = i % 2 === 0;
     const along = (random() - 0.5) * 130;
     const across = (random() - 0.5) * 13;
-    const position = vertical ? new Vector3(across, 0.035, along) : new Vector3(along, 0.035, across);
+    const position = vertical ? new Vector3(across, 0.004, along) : new Vector3(along, 0.004, across);
     puddles.setMatrixAt(i, matrixAt(position, new Vector3(1.4 + random() * 2.2, 3 + random() * 5, 1), new Euler(-Math.PI / 2, 0, random() * Math.PI)));
     puddles.setColorAt(i, new Color(i % 3 ? district.color : district.secondary));
   }
@@ -329,7 +329,7 @@ export function addLampLightPools(parent: Group, positions: Vector3[], color: st
   });
   const material = new MeshBasicMaterial({ map, color, transparent: true, opacity: 0.34, blending: AdditiveBlending, depthWrite: false });
   material.toneMapped = false;
-  addInstances(parent, new PlaneGeometry(5.5, 5.5), material, positions.map((position) => matrixAt(position.clone().setY(0.04), new Vector3(1, 1, 1), new Euler(-Math.PI / 2, 0, 0))));
+  addInstances(parent, new PlaneGeometry(5.5, 5.5), material, positions.map((position) => matrixAt(position.clone().setY(0.006), new Vector3(1, 1, 1), new Euler(-Math.PI / 2, 0, 0))));
 }
 
 export function hotelWindowMaterial(): MeshBasicMaterial {
@@ -380,7 +380,7 @@ export function dressHotel(group: Group, details: Group, gradientMap: DataTextur
   const dark = new StageMaterial({ color: '#2c1625', gradientMap });
   const plazaInlay = new Mesh(new RingGeometry(29.4, 29.58, 72), gold);
   plazaInlay.rotation.x = -Math.PI / 2;
-  plazaInlay.position.y = 0.095;
+  plazaInlay.position.y = 0.003;
   group.add(plazaInlay);
   // Entrance steps and theatrical canopy.
   for (let i = 0; i < 3; i += 1) {
